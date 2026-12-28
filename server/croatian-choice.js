@@ -920,31 +920,6 @@ function bindResponseListeners() {
     input.addEventListener("change", () => updateResponse(input.dataset.question, input.value));
   });
   selfCheck.bind(document.querySelector("#task-content-panel"), toggleSelfCheck);
-  window.AsistentAI?.bind(document.querySelector("#task-content-panel"), aiExplainContext, {
-    official: true,
-  });
-}
-
-function aiExplainButton(question) {
-  // Asistent objašnjava samo zadatke višestrukoga izbora, ne i čitanje s polaznim
-  // tekstom, povezivanje ili nadopunjavanje.
-  if (activeTaskTypeId !== "visestruki-izbor") return "";
-  return window.AsistentAI?.renderButton(question, { official: true }) || "";
-}
-
-// Kontekst koji asistent treba: slika zadatka (za OCR), broj zadatka i točan odgovor.
-function aiExplainContext(question) {
-  const number = String(question);
-  const questionData = questionByNumber.get(number);
-  return {
-    subject: "Hrvatski jezik",
-    solver: "croatian-choice",
-    examId: solverExam.id,
-    question: number,
-    correctAnswer: correctAnswers(number),
-    sourceImage: questionData?.sourceImage || null,
-    contextImages: Array.isArray(questionData?.contextImages) ? questionData.contextImages : [],
-  };
 }
 
 function toggleSelfCheck(question) {
@@ -1187,7 +1162,6 @@ function renderQuestion(question) {
         ${selfCheck.renderButton(question, {
           hidden: simulation.active || checked,
         })}
-        ${simulation.active || checked ? "" : aiExplainButton(question)}
       </div>
       ${renderFeedback(question, answer)}
     </fieldset>

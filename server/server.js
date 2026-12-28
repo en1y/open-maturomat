@@ -20,16 +20,7 @@ const config = {
     process.env.NODE_ENV === "production" ||
     /^https:\/\//i.test(process.env.PUBLIC_BASE_URL || ""),
   essayModel: process.env.OPENAI_ESSAY_MODEL || "gpt-4.1-mini",
-  aiExplanationModel: process.env.OPENAI_AI_EXPLANATION_MODEL || "gpt-4.1",
-  // Druga prolaza (verifikacija): nakon nacrta model još jednom provjeri i ispravi
-  // objašnjenje prije slanja. Plaća se samo pri prvom (necacheiranom) generiranju.
-  // Isključi s AI_EXPLANATION_VERIFY=0. Model verifikatora po želji posebno (inače isti).
-  aiExplanationVerify: process.env.AI_EXPLANATION_VERIFY !== "0",
-  aiExplanationVerifyModel:
-    process.env.OPENAI_AI_VERIFY_MODEL || process.env.OPENAI_AI_EXPLANATION_MODEL || "gpt-4.1",
-  // Zalaganje (reasoning) verifikatora: "low" je brz fokusiran pregled gotova nacrta.
-  aiExplanationVerifyEffort: process.env.OPENAI_AI_VERIFY_EFFORT || "low",
-  // Administratorski računi (mogu regenerirati AI objašnjenja). Mailovi iz
+  // Administratorski računi (mogu uređivati izreze zadataka). Mailovi iz
   // ADMIN_EMAILS, odvojeni zarezom.
   adminEmails: new Set(
     String(process.env.ADMIN_EMAILS || "")
@@ -37,19 +28,12 @@ const config = {
       .map((email) => email.trim().toLowerCase())
       .filter(Boolean),
   ),
-  aiExplanationDir: path.resolve(rootDir, process.env.AI_EXPLANATION_DIR || "var/ai-explanations"),
-  aiReportFile: path.resolve(rootDir, process.env.AI_REPORT_FILE || "var/feedback/reports.txt"),
-  aiGenerationLogFile: path.resolve(
-    rootDir,
-    process.env.AI_GENERATION_LOG || "var/feedback/ai-generations.log",
-  ),
   host: process.env.HOST || "0.0.0.0",
   googleClientId: process.env.GOOGLE_CLIENT_ID || "",
   googleClientSecret: process.env.GOOGLE_CLIENT_SECRET || "",
   googleRedirectUri: process.env.GOOGLE_REDIRECT_URI || "",
   oauthCookieName: process.env.AUTH_OAUTH_COOKIE_NAME || "azm_google_oauth",
   port: Number(process.env.PORT || 8080),
-  openAiApiKey: normalizeOpenAiApiKey(process.env.OPENAI_API_KEY || ""),
   publicBaseUrl: String(process.env.PUBLIC_BASE_URL || "").replace(/\/+$/, ""),
   // Dodatne domene (npr. https://matura.com.hr) na kojima stranica radi kao alias.
   publicBaseUrlAliases: String(process.env.PUBLIC_BASE_URL_ALIASES || "")
@@ -106,16 +90,6 @@ const croatianWritingIndex = {
   prefix: "window.ASISTENT_ZA_MATURE_CROATIAN_WRITING=",
 };
 const generalGradingSystemPrompt = loadPromptFile("general-grading-system.txt");
-const aiExplanationSystemPrompt = loadPromptFile("ai-explanation-system.txt");
-// Zaseban bazni prompt za otvorene zadatke (produženi odgovor): tu nema ABCD
-// točnoga odgovora, nego službeno rješenje iz ključa koje model objašnjava.
-const aiExplanationOpenSystemPrompt = loadPromptFile("ai-explanation-open-system.txt");
-// Bazni prompt za drugu prolazu (verifikacija/ispravak nacrta objašnjenja).
-const aiExplanationVerifySystemPrompt = loadPromptFile("ai-explanation-verify-system.txt");
-// Opcionalni dodaci po predmetu: prompts/ai-explanation-<slug>.txt (npr. -fizika.txt).
-const aiExplanationSubjectPrompts = loadAiExplanationSubjectPrompts();
-// Opcionalni dodaci po predmetu za otvorene zadatke: ai-explanation-open-<slug>.txt.
-const aiExplanationOpenSubjectPrompts = loadAiExplanationOpenSubjectPrompts();
 const essayScoreSchema = {
   type: "object",
   additionalProperties: false,
@@ -437,16 +411,6 @@ async function handleRequest(request, response) {
     url.pathname === "/api/croatian-writing/ocr"
   ) {
     handleWritingPreviewOnlyApi(response);
-    return;
-  }
-
-  if (url.pathname === "/api/ai-explanation") {
-    await handleAiExplanation(request, response);
-    return;
-  }
-
-  if (url.pathname === "/api/ai-explanation/report") {
-    await handleAiExplanationReport(request, response);
     return;
   }
 
@@ -1268,833 +1232,9 @@ async function handleCroatianWritingOcr(request, response) {
   }
 }
 
-async function handleAiExplanation(request, response) {
-  if (request.method !== "POST") {
-    sendJson(response, 405, { error: "Metoda nije dopuštena." }, { Allow: "POST" });
-    return;
-  }
-
-  const session = currentSession(request);
-  const user = session ? store.users[session.userId] : null;
-  if (!session || !user) {
-    sendJson(response, 401, {
-      authRequired: true,
-      error: "Prijavi se da bi dobio objašnjenje rješenja.",
-    });
-    return;
-  }
-
-  if (!config.openAiApiKey) {
-    sendJson(response, 503, {
-      error: "AI asistent još nije konfiguriran. Dodaj OPENAI_API_KEY u .env.",
-    });
-    return;
-  }
-
-  let body;
-  try {
-    body = await readJsonBody(request, 12 * 1024 * 1024);
-  } catch {
-    sendJson(response, 400, { error: "Zahtjev nema ispravan JSON zapis." });
-    return;
-  }
-
-  let subject = stringOrEmpty(body?.subject) || "Hrvatski jezik";
-  const solver = normalizeAiSolver(body?.solver);
-  let examId = stringOrEmpty(body?.examId);
-  const question = stringOrEmpty(body?.question);
-  let kind = normalizeAiKind(body?.kind);
-  let correctAnswer = normalizeCorrectAnswer(body?.correctAnswer);
-  let image = normalizeEssayImage(body?.image);
-  let questionText = "";
-  let medicineImages = [];
-  // Prijemni za medicinu ima digitalan sadržaj: tekst, ključ i crteže uzimamo iz
-  // data/medicine.js na serveru, ne od klijenta. Pitanje se pojavljuje u više
-  // skupova (katalog, ispit 2020., nasumični), pa je spremište zajedničko.
-  if (solver === "medicine") {
-    const medicineQuestion = medicineAiQuestion(question);
-    if (!medicineQuestion) {
-      sendJson(response, 400, { error: "Nedostaju podaci o zadatku." });
-      return;
-    }
-    if (medicineQuestion.reviewIssue) {
-      sendJson(response, 400, { error: "Za ovo pitanje objašnjenje nije dostupno." });
-      return;
-    }
-    subject = medicineQuestion.subject;
-    examId = "prijemni-medicina";
-    kind = "choice";
-    correctAnswer = normalizeCorrectAnswer(medicineQuestion.answer);
-    image = null;
-    questionText = medicineAiQuestionText(medicineQuestion);
-    medicineImages = medicineAiImages(medicineQuestion);
-  }
-  // Otvoreni zadatci nemaju ABCD odgovor, nego priloženu sliku službenoga rješenja.
-  const solutionImage = kind === "open" ? normalizeEssayImage(body?.solutionImage) : null;
-  const contextImages = solver === "medicine"
-    ? medicineImages
-    : Array.isArray(body?.contextImages)
-      ? body.contextImages.map(normalizeEssayImage).filter(Boolean).slice(0, 3)
-      : [];
-  if (!solver || !examId || !question) {
-    sendJson(response, 400, { error: "Nedostaju podaci o zadatku." });
-    return;
-  }
-  if (kind !== "open" && !correctAnswer) {
-    sendJson(response, 400, { error: "Nedostaju podaci o zadatku." });
-    return;
-  }
-
-  // Regeneriranje (zaobilazi spremište i generira nanovo) smiju samo administratori.
-  const admin = userIsAdmin(user);
-  const regenerate = body?.regenerate === true && admin;
-
-  const key = `${solver}|${examId}|${question}`;
-  if (!user.aiUnlocked || typeof user.aiUnlocked !== "object" || Array.isArray(user.aiUnlocked)) {
-    user.aiUnlocked = {};
-  }
-  const alreadyUnlocked = Boolean(user.aiUnlocked[key]);
-
-  // Objašnjenje spremljeno drugim modelom generira se nanovo trenutnim modelom
-  // (pa prepiše spremište). Ručno potvrđena ("verified") ostaju, a ako klijent
-  // nije poslao slike potrebne za generiranje, prikaže se staro.
-  let cached = regenerate ? null : readAiExplanationCache(solver, examId, question);
-  const canGenerate = Boolean(image || questionText) && (kind !== "open" || solutionImage);
-  if (cached && !cached.verified && cached.model !== config.aiExplanationModel && canGenerate) {
-    cached = null;
-  }
-  if (!cached && !image && !questionText) {
-    sendJson(response, 400, { error: "Nedostaje slika zadatka za objašnjenje." });
-    return;
-  }
-  if (!cached && kind === "open" && !solutionImage) {
-    sendJson(response, 400, { error: "Nedostaje slika službenoga rješenja za objašnjenje." });
-    return;
-  }
-
-  const clientSignal = responseAbortSignal(response);
-  response.writeHead(200, {
-    "Cache-Control": "no-store",
-    "Content-Type": "application/x-ndjson; charset=UTF-8",
-    "X-Accel-Buffering": "no",
-  });
-  writeNdjson(response, {
-    type: "meta",
-    cached: Boolean(cached),
-    verified: Boolean(cached?.verified),
-  });
-
-  try {
-    let fullText = "";
-    if (cached) {
-      // Već spremljeno objašnjenje: pravimo se da ga generiramo iznova.
-      for (const chunk of chunkExplanation(cached.explanation)) {
-        if (clientSignal.aborted) return;
-        writeNdjson(response, { type: "delta", text: chunk });
-        await sleep(14);
-      }
-      fullText = cached.explanation;
-    } else if (config.aiExplanationVerify && kind === "choice") {
-      // Nacrt teče uživo (brz prvi prikaz, kao i bez verifikacije). U pozadini ga
-      // druga prolaza provjeri i, ako nešto ispravi, pošaljemo "replace" da klijent
-      // zamijeni prikazani tekst. U spremište ide provjerena verzija.
-      let draftText = "";
-      for await (const part of streamOpenAiExplanation({
-        subject,
-        correctAnswer,
-        question,
-        kind,
-        image,
-        questionText,
-        contextImages,
-        solutionImage,
-        signal: clientSignal,
-      })) {
-        if (clientSignal.aborted) return;
-        if (part.kind === "reasoning") {
-          writeNdjson(response, { type: "reasoning", text: part.text });
-          continue;
-        }
-        draftText += part.text;
-        writeNdjson(response, { type: "delta", text: part.text });
-      }
-      draftText = draftText.trim();
-      if (!draftText) throw new Error("OpenAI nije vratio tekst objašnjenja.");
-
-      // Marker odustajanja ([[NEDOVOLJNO]]) se ne provjerava ni ne mijenja.
-      let finalText = draftText;
-      if (!draftText.trimStart().startsWith("[[NEDOVOLJNO]]")) {
-        finalText =
-          (
-            await verifyAiExplanation({
-              subject,
-              correctAnswer,
-              question,
-              image,
-              questionText,
-              contextImages,
-              draft: draftText,
-              signal: clientSignal,
-            })
-          ).trim() || draftText;
-      }
-      if (clientSignal.aborted) return;
-      if (finalText !== draftText) {
-        writeNdjson(response, { type: "replace", text: finalText });
-      }
-      fullText = finalText;
-      writeAiExplanationCache(solver, examId, question, {
-        subject,
-        correctAnswer,
-        kind,
-        explanation: fullText.trim(),
-        model: config.aiExplanationModel,
-      });
-    } else {
-      for await (const part of streamOpenAiExplanation({
-        subject,
-        correctAnswer,
-        question,
-        kind,
-        image,
-        questionText,
-        contextImages,
-        solutionImage,
-        signal: clientSignal,
-      })) {
-        if (clientSignal.aborted) return;
-        if (part.kind === "reasoning") {
-          // Sažetak razmišljanja: prikazuje se uživo, ali se NE sprema u objašnjenje.
-          writeNdjson(response, { type: "reasoning", text: part.text });
-          continue;
-        }
-        fullText += part.text;
-        writeNdjson(response, { type: "delta", text: part.text });
-      }
-      if (!fullText.trim()) throw new Error("OpenAI nije vratio tekst objašnjenja.");
-      writeAiExplanationCache(solver, examId, question, {
-        subject,
-        correctAnswer,
-        kind,
-        explanation: fullText.trim(),
-        model: config.aiExplanationModel,
-      });
-    }
-
-    if (clientSignal.aborted) return;
-
-    // Tko je što generirao: zapisujemo svaki uspješni dohvat objašnjenja
-    // (svjež poziv modela ili ponovni prikaz iz spremišta).
-    await logAiGeneration({
-      email: user.email,
-      userId: user.id,
-      subject,
-      solver,
-      examId,
-      question,
-      kind,
-      correctAnswer,
-      cached: Boolean(cached),
-      fresh: !cached,
-      model: config.aiExplanationModel,
-    });
-
-    if (!alreadyUnlocked) {
-      user.aiUnlocked[key] = new Date().toISOString();
-      user.updatedAt = new Date().toISOString();
-      await persistStore();
-    }
-
-    writeNdjson(response, {
-      type: "done",
-      verified: Boolean(cached?.verified),
-    });
-    response.end();
-  } catch (error) {
-    if (clientSignal.aborted) {
-      if (!response.writableEnded) response.end();
-      return;
-    }
-    console.error("AI objašnjenje nije uspjelo:", error.message);
-    writeNdjson(response, {
-      type: "error",
-      error: "Objašnjenje nije uspjelo. Pokušaj ponovno za koji trenutak.",
-    });
-    response.end();
-  }
-}
-
-async function handleAiExplanationReport(request, response) {
-  if (request.method !== "POST") {
-    sendJson(response, 405, { error: "Metoda nije dopuštena." }, { Allow: "POST" });
-    return;
-  }
-
-  if (!rateLimit.feedback.check(clientIp(request) || "unknown")) {
-    sendJson(response, 429, {
-      error: "Poslano je previše prijava. Pričekaj nekoliko minuta i pokušaj ponovno.",
-    });
-    return;
-  }
-
-  const session = currentSession(request);
-  const user = session ? store.users[session.userId] : null;
-  if (!session || !user) {
-    sendJson(response, 401, { error: "Prijava je potrebna." });
-    return;
-  }
-
-  let body;
-  try {
-    body = await readJsonBody(request, 64 * 1024);
-  } catch {
-    sendJson(response, 400, { error: "Zahtjev nema ispravan JSON zapis." });
-    return;
-  }
-
-  const record = {
-    submittedAt: new Date().toISOString(),
-    email: reportText(user.email),
-    subject: stringOrEmpty(body?.subject),
-    solver: normalizeAiSolver(body?.solver),
-    examId: stringOrEmpty(body?.examId),
-    question: stringOrEmpty(body?.question),
-    correctAnswer: normalizeCorrectAnswer(body?.correctAnswer),
-    reason: normalizeFeedbackText(body?.reason, 2000),
-    explanation: normalizeFeedbackText(body?.explanation, 4000),
-  };
-  if (!record.solver || !record.examId || !record.question) {
-    sendJson(response, 400, { error: "Nedostaju podaci o zadatku." });
-    return;
-  }
-
-  try {
-    await fsp.mkdir(path.dirname(config.aiReportFile), { recursive: true });
-    await fsp.appendFile(config.aiReportFile, formatAiReportRecord(record), {
-      encoding: "utf8",
-      mode: 0o600,
-    });
-  } catch (error) {
-    console.error("Spremanje prijave AI objašnjenja nije uspjelo:", error.message);
-    sendJson(response, 500, { error: "Prijavu nije moguće spremiti." });
-    return;
-  }
-
-  sendJson(response, 201, { ok: true });
-}
-
-function formatAiReportRecord(record) {
-  const lines = [
-    "================================================================================",
-    `Prijava lošeg objašnjenja: ${formatFeedbackTimestamp(record.submittedAt)}`,
-    `Korisnik: ${record.email || "-"}`,
-    `Predmet: ${record.subject || "-"}`,
-    `Rješavač: ${record.solver || "-"}`,
-    `Ispit: ${record.examId || "-"}`,
-    `Zadatak: ${record.question || "-"}`,
-    `Točan odgovor: ${record.correctAnswer || "-"}`,
-    "",
-    "Razlog korisnika:",
-    record.reason || "-",
-    "",
-    "Prijavljeno objašnjenje:",
-    record.explanation || "-",
-    "",
-  ];
-  return `${lines.join("\n")}\n`;
-}
-
-// Dnevnik generiranja: jedan NDJSON redak po dohvatu objašnjenja, da znamo
-// tko je što tražio. Best-effort — neuspjeh zapisa ne smije srušiti odgovor.
-async function logAiGeneration(record) {
-  const line = JSON.stringify({
-    at: new Date().toISOString(),
-    email: String(record.email || "").trim() || null,
-    userId: record.userId || null,
-    subject: record.subject || null,
-    solver: record.solver || null,
-    examId: record.examId || null,
-    question: record.question || null,
-    kind: record.kind || "choice",
-    correctAnswer: record.correctAnswer || null,
-    cached: Boolean(record.cached),
-    fresh: Boolean(record.fresh),
-    model: record.model || null,
-  });
-  try {
-    await fsp.mkdir(path.dirname(config.aiGenerationLogFile), { recursive: true });
-    await fsp.appendFile(config.aiGenerationLogFile, `${line}\n`, {
-      encoding: "utf8",
-      mode: 0o600,
-    });
-  } catch (error) {
-    console.error("Zapis dnevnika AI generiranja nije uspio:", error.message);
-  }
-}
-
-function normalizeAiSolver(value) {
-  const solver = String(value || "").trim().toLowerCase();
-  return /^[a-z][a-z0-9-]{1,40}$/.test(solver) ? solver : "";
-}
-
-// Vrsta zadatka: "open" (produženi odgovor, objašnjava se prema službenom
-// rješenju) ili "choice" (višestruki izbor, prema točnom slovu) — zadano choice.
-function normalizeAiKind(value) {
-  return String(value || "").trim().toLowerCase() === "open" ? "open" : "choice";
-}
-
-function normalizeCorrectAnswer(value) {
-  const list = Array.isArray(value) ? value : [value];
-  const letters = list
-    .map((item) => String(item || "").trim().toUpperCase())
-    .filter((item) => /^[A-Z0-9]{1,3}$/.test(item));
-  return [...new Set(letters)].slice(0, 6).join(" i ");
-}
-
-// Administrator (mail iz ADMIN_EMAILS): smije regenerirati objašnjenja.
+// Administrator (mail iz ADMIN_EMAILS): smije uređivati izreze zadataka.
 function userIsAdmin(user) {
   return config.adminEmails.has(String(user?.email || "").trim().toLowerCase());
-}
-
-function aiExplanationCacheFile(solver, examId, question) {
-  const safe = (value) =>
-    String(value)
-      .replace(/[^a-z0-9._-]+/gi, "_")
-      .replace(/\.\.+/g, "_")
-      .replace(/^[._]+|[._]+$/g, "")
-      .slice(0, 120) || "_";
-  return path.join(config.aiExplanationDir, safe(solver), safe(examId), `${safe(question)}.json`);
-}
-
-function readAiExplanationCache(solver, examId, question) {
-  try {
-    const parsed = JSON.parse(fs.readFileSync(aiExplanationCacheFile(solver, examId, question), "utf8"));
-    const explanation = String(parsed?.explanation || "").trim();
-    if (!explanation) return null;
-    return { explanation, verified: parsed?.verified === true, model: stringOrEmpty(parsed?.model) };
-  } catch {
-    return null;
-  }
-}
-
-function writeAiExplanationCache(solver, examId, question, record) {
-  const file = aiExplanationCacheFile(solver, examId, question);
-  try {
-    fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-    let existing = {};
-    try {
-      existing = JSON.parse(fs.readFileSync(file, "utf8")) || {};
-    } catch {
-      existing = {};
-    }
-    const payload = {
-      solver,
-      examId,
-      question,
-      subject: record.subject,
-      kind: record.kind || "choice",
-      correctAnswer: record.correctAnswer,
-      model: record.model,
-      createdAt: existing.createdAt || new Date().toISOString(),
-      updatedAt: new Date().toISOString(),
-      // Ručna verifikacija (postavi "verified": true u ovoj datoteci) se čuva.
-      verified: existing.verified === true,
-      explanation: record.explanation,
-    };
-    fs.writeFileSync(file, `${JSON.stringify(payload, null, 2)}\n`, { encoding: "utf8", mode: 0o600 });
-  } catch (error) {
-    console.error("Spremanje AI objašnjenja nije uspjelo:", error.message);
-  }
-}
-
-function chunkExplanation(text) {
-  const tokens = String(text).match(/\S+\s*/g) || [];
-  const chunks = [];
-  for (let index = 0; index < tokens.length; index += 4) {
-    chunks.push(tokens.slice(index, index + 4).join(""));
-  }
-  return chunks.length ? chunks : [String(text)];
-}
-
-function sleep(ms) {
-  return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function writeNdjson(response, event) {
-  if (response.writableEnded) return;
-  response.write(`${JSON.stringify(event)}\n`);
-}
-
-// data/medicine.js se ponovno čita kad se promijeni, bez restarta servisa.
-let medicineAiData = { mtimeMs: 0, data: null, questions: new Map() };
-
-function loadMedicineAiData() {
-  const file = path.join(rootDir, "data", "medicine.js");
-  try {
-    const { mtimeMs } = fs.statSync(file);
-    if (medicineAiData.data && medicineAiData.mtimeMs === mtimeMs) return medicineAiData;
-    const source = fs.readFileSync(file, "utf8");
-    const data = JSON.parse(source.slice(source.indexOf("{"), source.lastIndexOf("}") + 1));
-    medicineAiData = { mtimeMs, data, questions: new Map(data.questions.map((q) => [q.id, q])) };
-  } catch (error) {
-    console.error("Učitavanje data/medicine.js za AI asistenta nije uspjelo:", error.message);
-  }
-  return medicineAiData;
-}
-
-function medicineAiQuestion(id) {
-  return loadMedicineAiData().questions.get(id) || null;
-}
-
-function medicineAiBlocksText(blocks) {
-  const { data } = loadMedicineAiData();
-  return (blocks || [])
-    .map((block) => {
-      if (block.type === "text") return block.text;
-      if (block.type === "table") {
-        const table = data?.tables?.[block.id];
-        if (!table) return "";
-        return [
-          `Tablica: ${table.caption}`,
-          `| ${table.headers.join(" | ")} |`,
-          ...table.rows.map((row) => `| ${row.join(" | ")} |`),
-        ].join("\n");
-      }
-      return "[crtež]";
-    })
-    .filter(Boolean)
-    .join("\n");
-}
-
-function medicineAiQuestionText(question) {
-  return [
-    medicineAiBlocksText(question.prompt),
-    ...question.options.map((option) => `${option.id}. ${medicineAiBlocksText(option.content)}`),
-  ].join("\n");
-}
-
-// Crteži iz pitanja i odgovora (WebP u files/medicine/) kao data URL-ovi.
-function medicineAiImages(question) {
-  const { data } = loadMedicineAiData();
-  const ids = [question.prompt, ...question.options.map((option) => option.content)]
-    .flat()
-    .filter((block) => block.type === "figure")
-    .map((block) => block.id);
-  return [...new Set(ids)]
-    .slice(0, 6)
-    .map((id) => {
-      const url = data?.figures?.[id]?.url || "";
-      const file = path.join(rootDir, url.replace(/^\.\//, ""));
-      if (!/^\.\/files\/medicine\/[a-z0-9_-]+\.webp$/i.test(url)) return null;
-      try {
-        return { dataUrl: `data:image/webp;base64,${fs.readFileSync(file).toString("base64")}`, mimeType: "image/webp" };
-      } catch {
-        return null;
-      }
-    })
-    .filter(Boolean);
-}
-
-function buildAiExplanationSystemPrompt(subject, correctAnswer, kind = "choice") {
-  const fill = (text) =>
-    text.replaceAll("{{subject}}", subject).replaceAll("{{correctAnswer}}", correctAnswer);
-  // Otvoreni zadatci koriste zaseban bazni prompt (a ne ABCD subject dodatke koji
-  // objašnjavaju netočne A/B/C/D); imaju vlastite open dodatke po predmetu.
-  if (kind === "open") {
-    const base = fill(aiExplanationOpenSystemPrompt).trim();
-    const slug = aiSubjectSlug(subject);
-    const extra = slug ? aiExplanationOpenSubjectPrompts[slug] : "";
-    if (!extra) return base;
-    return `${base}\n\nPosebne upute za predmet ${subject}:\n${fill(extra).trim()}`;
-  }
-  const base = fill(aiExplanationSystemPrompt).trim();
-  const slug = aiSubjectSlug(subject);
-  const extra = slug ? aiExplanationSubjectPrompts[slug] : "";
-  if (!extra) return base;
-  return `${base}\n\nPosebne upute za predmet ${subject}:\n${fill(extra).trim()}`;
-}
-
-// Sustavni prompt za verifikaciju: bazni prompt verifikatora + ista pravila predmeta
-// koja je nacrt trebao poštovati (da verifikator provjerava prema istim mjerilima).
-function buildAiExplanationVerifySystemPrompt(subject, correctAnswer) {
-  const fill = (text) =>
-    text.replaceAll("{{subject}}", subject).replaceAll("{{correctAnswer}}", correctAnswer);
-  const base = fill(aiExplanationVerifySystemPrompt).trim();
-  const slug = aiSubjectSlug(subject);
-  const extra = slug ? aiExplanationSubjectPrompts[slug] : "";
-  if (!extra) return base;
-  return `${base}\n\nPravila predmeta ${subject} koja objašnjenje mora poštovati:\n${fill(extra).trim()}`;
-}
-
-function aiSubjectSlug(subject) {
-  return (
-    {
-      biologija: "biologija",
-      fizika: "fizika",
-      "hrvatski jezik": "hrvatski",
-      kemija: "kemija",
-      matematika: "matematika",
-      "politika i gospodarstvo": "politika",
-    }[String(subject || "").trim().toLowerCase()] || ""
-  );
-}
-
-// Tekst pitanja s prijemnoga dolazi kao tekst (nema skena), a priložene slike
-// samo su crteži iz zadatka. Ova napomena ima prednost pred opisom slika u
-// sustavnom promptu.
-function medicineAiPromptText(questionText) {
-  return [
-    "Ovo je pitanje s prijemnoga ispita za medicinski fakultet (ne s državne mature). Ova napomena ima prednost pred dijelom uputa koji opisuje sken ili sliku zadatka. Tekst zadatka i ponuđeni odgovori (A do E) dani su u nastavku kao tekst, a ne na slici; priložene slike, ako ih ima, samo su crteži, sheme ili strukture koje zadatak spominje ([crtež]). Indeksi su zapisani kao _{...}. Gradivo je srednjoškolsko, na razini prijemnoga ispita.",
-    "",
-    "TEKST ZADATKA:",
-    questionText,
-  ].join("\n");
-}
-
-function buildAiExplanationUserPrompt({ subject, correctAnswer, question, kind = "choice", questionText = "" }) {
-  if (questionText) {
-    return [
-      `Predmet: ${subject}.`,
-      `Točan odgovor: ${correctAnswer}.`,
-      medicineAiPromptText(questionText),
-      "",
-      "Objasni rješenje prema uputama.",
-    ].join("\n");
-  }
-  if (kind === "open") {
-    return [
-      `Predmet: ${subject}.`,
-      `Zadatak broj: ${question}.`,
-      "Na prvoj slici je tekst zadatka otvorenoga tipa, a na posljednjoj priloženoj slici službeno rješenje iz ključa za ocjenjivanje (provjereno i točno). Objasni učeniku postupak rješavanja prema uputama, oslanjajući se na službeno rješenje.",
-    ].join("\n");
-  }
-  return [
-    `Predmet: ${subject}.`,
-    `Zadatak broj: ${question}.`,
-    `Točan odgovor: ${correctAnswer}.`,
-    "Na priloženoj slici je tekst zadatka i ponuđeni odgovori. Objasni rješenje prema uputama.",
-  ].join("\n");
-}
-
-async function* streamOpenAiExplanation({
-  subject,
-  correctAnswer,
-  question,
-  kind = "choice",
-  image,
-  questionText = "",
-  contextImages = [],
-  solutionImage = null,
-  signal,
-}) {
-  const userContent = [
-    {
-      type: "input_text",
-      text: buildAiExplanationUserPrompt({ subject, correctAnswer, question, kind, questionText }),
-    },
-  ];
-  if (image) userContent.push({ type: "input_image", image_url: image.dataUrl, detail: "high" });
-  if (contextImages.length) {
-    userContent.push({
-      type: "input_text",
-      text: questionText
-        ? "Sljedeće slike su crteži iz zadatka, redom kojim se spominju:"
-        : "Sljedeće slike su polazni tekst na koji se zadatak odnosi (za razumijevanje):",
-    });
-    for (const contextImage of contextImages) {
-      userContent.push({ type: "input_image", image_url: contextImage.dataUrl, detail: "high" });
-    }
-  }
-  // Kod otvorenih zadataka posljednja slika je službeno rješenje iz ključa.
-  if (kind === "open" && solutionImage) {
-    userContent.push({
-      type: "input_text",
-      text: "Sljedeća slika je službeno rješenje iz ključa za ocjenjivanje (provjereno i točno):",
-    });
-    userContent.push({ type: "input_image", image_url: solutionImage.dataUrl, detail: "high" });
-  }
-
-  // gpt-5 i o-modeli su reasoning modeli: ne podržavaju temperature, a tokeni za
-  // razmišljanje troše max_output_tokens, pa im dajemo nisko zalaganje i više tokena.
-  const isReasoningModel = /^(gpt-[5-9]|o\d)/i.test(config.aiExplanationModel);
-  const requestBody = {
-    model: config.aiExplanationModel,
-    stream: true,
-    // Postupna rješenja otvorenih zadataka (s LaTeX-om) dulja su od kratkoga
-    // ABCD obrazloženja, pa im dajemo više prostora za izlaz.
-    // Reasoning tokeni (osobito na "high" zalaganju) troše se iz max_output_tokens,
-    // pa budžet mora pokriti i razmišljanje i vidljivi tekst — inače model potroši
-    // sve na reasoning i vrati prazan odgovor (status incomplete).
-    max_output_tokens: isReasoningModel
-      ? (kind === "open" ? 8000 : 5000)
-      : (kind === "open" ? 1500 : 900),
-    input: [
-      {
-        role: "system",
-        content: [
-          {
-            type: "input_text",
-            text: buildAiExplanationSystemPrompt(subject, correctAnswer, kind),
-          },
-        ],
-      },
-      {
-        role: "user",
-        content: userContent,
-      },
-    ],
-  };
-  if (isReasoningModel) {
-    // Srednje zalaganje: balans točnosti i latencije. "high" je znao razmišljati
-    // i do 35 s prije prvoga teksta, što je predugo za čekanje; "medium" zadržava
-    // većinu točnosti uz osjetno kraće razmišljanje.
-    requestBody.reasoning = { effort: "medium" };
-  } else {
-    requestBody.temperature = 0.2;
-  }
-
-  const openAiResponse = await fetch("https://api.openai.com/v1/responses", {
-    body: JSON.stringify(requestBody),
-    headers: {
-      Authorization: `Bearer ${config.openAiApiKey}`,
-      "Content-Type": "application/json",
-    },
-    method: "POST",
-    signal: abortSignalWithTimeout(signal, 90_000),
-  });
-
-  if (!openAiResponse.ok || !openAiResponse.body) {
-    const payload = await openAiResponse.json().catch(() => ({}));
-    const message = payload?.error?.message || `HTTP ${openAiResponse.status}`;
-    throw new Error(`OpenAI response error: ${message}`);
-  }
-
-  const decoder = new TextDecoder();
-  let buffer = "";
-  for await (const chunk of openAiResponse.body) {
-    buffer += decoder.decode(chunk, { stream: true });
-    let newlineIndex;
-    while ((newlineIndex = buffer.indexOf("\n")) !== -1) {
-      const line = buffer.slice(0, newlineIndex).trim();
-      buffer = buffer.slice(newlineIndex + 1);
-      if (!line.startsWith("data:")) continue;
-      const data = line.slice(5).trim();
-      if (!data || data === "[DONE]") continue;
-
-      let event;
-      try {
-        event = JSON.parse(data);
-      } catch {
-        continue;
-      }
-
-      if (event.type === "response.output_text.delta" && typeof event.delta === "string") {
-        yield { kind: "text", text: event.delta };
-      } else if (
-        event.type === "response.reasoning_summary_text.delta" &&
-        typeof event.delta === "string"
-      ) {
-        // Sažetak razmišljanja reasoning modela — prikazuje se dok tekst još ne stiže.
-        yield { kind: "reasoning", text: event.delta };
-      } else if (event.type === "response.reasoning_summary_part.added") {
-        // Razmak između odvojenih dijelova sažetka.
-        yield { kind: "reasoning", text: "\n\n" };
-      } else if (
-        event.type === "response.failed" ||
-        event.type === "response.error" ||
-        event.type === "error"
-      ) {
-        const message =
-          event?.response?.error?.message || event?.error?.message || event?.message || "stream error";
-        throw new Error(`OpenAI streaming error: ${message}`);
-      }
-    }
-  }
-}
-
-// Druga prolaza: model dobije sliku zadatka, točan odgovor i gotov nacrt te vrati
-// ispravljeno (ili nepromijenjeno) objašnjenje. Nije streaming. Na bilo kakvu
-// pogrešku vraća nacrt nepromijenjen, da provjera nikad ne pokvari odgovor.
-async function verifyAiExplanation({
-  subject,
-  correctAnswer,
-  question,
-  image,
-  questionText = "",
-  contextImages = [],
-  draft,
-  signal,
-}) {
-  try {
-    const userContent = [
-      {
-        type: "input_text",
-        text: [
-          `Predmet: ${subject}.`,
-          ...(questionText ? [] : [`Zadatak broj: ${question}.`]),
-          `Pouzdano točan odgovor: ${correctAnswer}.`,
-          questionText
-            ? `${medicineAiPromptText(questionText)}\n\nProvjeri nacrt objašnjenja u nastavku prema uputama i vrati konačno objašnjenje.`
-            : "Na priloženoj slici je tekst zadatka i ponuđeni odgovori. Provjeri nacrt objašnjenja u nastavku prema uputama i vrati konačno objašnjenje.",
-          "",
-          "NACRT OBJAŠNJENJA:",
-          draft,
-        ].join("\n"),
-      },
-    ];
-    if (image) userContent.push({ type: "input_image", image_url: image.dataUrl, detail: "high" });
-    for (const contextImage of contextImages) {
-      userContent.push({ type: "input_image", image_url: contextImage.dataUrl, detail: "high" });
-    }
-
-    const model = config.aiExplanationVerifyModel;
-    const isReasoningModel = /^(gpt-[5-9]|o\d)/i.test(model);
-    const requestBody = {
-      model,
-      stream: false,
-      max_output_tokens: isReasoningModel ? 5000 : 900,
-      input: [
-        {
-          role: "system",
-          content: [
-            {
-              type: "input_text",
-              text: buildAiExplanationVerifySystemPrompt(subject, correctAnswer),
-            },
-          ],
-        },
-        { role: "user", content: userContent },
-      ],
-    };
-    if (isReasoningModel) {
-      // Provjera je usmjeren pregled gotova nacrta, pa nisko zalaganje drži tail
-      // kratkim. Knob: OPENAI_AI_VERIFY_EFFORT (low/medium/high).
-      requestBody.reasoning = { effort: config.aiExplanationVerifyEffort };
-    } else {
-      requestBody.temperature = 0;
-    }
-
-    const openAiResponse = await fetch("https://api.openai.com/v1/responses", {
-      body: JSON.stringify(requestBody),
-      headers: {
-        Authorization: `Bearer ${config.openAiApiKey}`,
-        "Content-Type": "application/json",
-      },
-      method: "POST",
-      signal: abortSignalWithTimeout(signal, 90_000),
-    });
-    if (!openAiResponse.ok) {
-      const payload = await openAiResponse.json().catch(() => ({}));
-      throw new Error(payload?.error?.message || `HTTP ${openAiResponse.status}`);
-    }
-    const payload = await openAiResponse.json();
-    const verified = extractOpenAiOutputText(payload).trim();
-    return verified || draft;
-  } catch (error) {
-    if (signal?.aborted) throw error;
-    console.error("Verifikacija AI objašnjenja nije uspjela, koristim nacrt:", error.message);
-    return draft;
-  }
 }
 
 function upsertGoogleUser(profile) {
@@ -2626,7 +1766,6 @@ function writeUserLoginReport() {
     lines.push(`   Zadnja prijava: ${formatFeedbackTimestamp(user.lastLoginAt)}`);
     lines.push(`   Zadnja aktivnost: ${formatFeedbackTimestamp(user.updatedAt)}`);
     lines.push(`   Zadnja IP adresa: ${reportText(lastUserIp(user)) || "-"}`);
-    lines.push(`   AI korištenja: ${aiUnlockCount(user)}`);
   });
 
   fs.mkdirSync(path.dirname(config.userLoginsTextFile), { recursive: true, mode: 0o700 });
@@ -2634,13 +1773,6 @@ function writeUserLoginReport() {
     encoding: "utf8",
     mode: 0o600,
   });
-}
-
-// Broj zadataka s korištenim objašnjenjem po korisniku iz njegove aiUnlocked mape.
-function aiUnlockCount(user) {
-  const unlocked = user && user.aiUnlocked;
-  if (!unlocked || typeof unlocked !== "object" || Array.isArray(unlocked)) return 0;
-  return Object.keys(unlocked).length;
 }
 
 function compareUsersForReport(left, right) {
@@ -4204,13 +3336,6 @@ async function initializeDatabase() {
       key_hint TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
-
-    CREATE TABLE IF NOT EXISTS ai_unlocks (
-      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-      unlock_key TEXT NOT NULL,
-      created_at TEXT NOT NULL,
-      PRIMARY KEY (user_id, unlock_key)
-    );
   `);
 }
 
@@ -4228,14 +3353,8 @@ function loadStore() {
       lastLoginAt: row.last_login_at,
       practiceProgress: [],
       simulationAttempts: [],
-      aiUnlocked: {},
       updatedAt: row.updated_at,
     };
-  }
-
-  for (const row of database.prepare("SELECT * FROM ai_unlocks").all()) {
-    const user = users[row.user_id];
-    if (user) user.aiUnlocked[row.unlock_key] = row.created_at;
   }
 
   for (const row of database.prepare("SELECT * FROM agent_keys").all()) {
@@ -4409,16 +3528,13 @@ function persistStore() {
       user_id, provider, version, algorithm, ciphertext, iv, tag, key_hint, updated_at
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
-  const insertAiUnlock = database.prepare(`
-    INSERT INTO ai_unlocks (user_id, unlock_key, created_at) VALUES (?, ?, ?)
-  `);
+
   database.exec("BEGIN IMMEDIATE");
   try {
     database.exec(`
       DELETE FROM simulation_attempts;
       DELETE FROM practice_progress;
       DELETE FROM agent_keys;
-      DELETE FROM ai_unlocks;
       DELETE FROM sessions;
       DELETE FROM users;
     `);
@@ -4481,10 +3597,6 @@ function persistStore() {
           JSON.stringify(item.value),
           item.updatedAt,
         );
-      }
-
-      for (const [unlockKey, createdAt] of Object.entries(user.aiUnlocked || {}).slice(0, 2000)) {
-        insertAiUnlock.run(user.id, unlockKey, createdAt);
       }
     }
 
@@ -4599,7 +3711,6 @@ function isPublicPath(pathname) {
   const publicFiles = new Set([
     "/abcd-choice.js",
     "/abcd.html",
-    "/ai-assistant.js",
     "/analytics.js",
     "/app.js",
     "/art-choice.js",
@@ -4679,8 +3790,7 @@ function isPublicPath(pathname) {
     pathname.startsWith("/data/") ||
     pathname.startsWith("/files/") ||
     pathname.startsWith("/ispiti/") ||
-    pathname.startsWith("/predmeti/") ||
-    pathname.startsWith("/vendor/")
+    pathname.startsWith("/predmeti/")
   );
 }
 
@@ -4747,8 +3857,7 @@ function cacheHeaderFor(filePath) {
   }
   if (
     relativePath.startsWith("files/") ||
-    relativePath.startsWith("assets/") ||
-    relativePath.startsWith("vendor/")
+    relativePath.startsWith("assets/")
   ) {
     return "public, max-age=86400";
   }
@@ -4799,55 +3908,4 @@ function loadPromptFile(filename) {
   const prompt = fs.readFileSync(promptPath, "utf8").trim();
   if (!prompt) throw new Error(`Prompt file is empty: ${promptPath}`);
   return prompt;
-}
-
-// Učita sve prompts/ai-explanation-<slug>.txt (osim baznog) u mapu slug -> tekst.
-function loadAiExplanationSubjectPrompts() {
-  const result = {};
-  let entries;
-  try {
-    entries = fs.readdirSync(path.join(rootDir, "prompts"));
-  } catch {
-    return result;
-  }
-  for (const name of entries) {
-    if (name === "ai-explanation-system.txt") continue;
-    // Prompt verifikatora ima vlastitu varijablu; nije dodatak po predmetu.
-    if (name === "ai-explanation-verify-system.txt") continue;
-    // Open-promptovi (bazni i po predmetu) imaju vlastiti loader; preskoči ih ovdje.
-    if (name.startsWith("ai-explanation-open-")) continue;
-    const match = /^ai-explanation-(.+)\.txt$/.exec(name);
-    if (!match) continue;
-    try {
-      const text = fs.readFileSync(path.join(rootDir, "prompts", name), "utf8").trim();
-      if (text) result[match[1]] = text;
-    } catch {
-      // Preskoči prompt koji se ne može pročitati.
-    }
-  }
-  return result;
-}
-
-// Učita per-predmet dodatke za otvorene zadatke: prompts/ai-explanation-open-<slug>.txt
-// (npr. -open-fizika.txt) u mapu slug -> tekst. Bazni open prompt se preskače.
-function loadAiExplanationOpenSubjectPrompts() {
-  const result = {};
-  let entries;
-  try {
-    entries = fs.readdirSync(path.join(rootDir, "prompts"));
-  } catch {
-    return result;
-  }
-  for (const name of entries) {
-    if (name === "ai-explanation-open-system.txt") continue;
-    const match = /^ai-explanation-open-(.+)\.txt$/.exec(name);
-    if (!match) continue;
-    try {
-      const text = fs.readFileSync(path.join(rootDir, "prompts", name), "utf8").trim();
-      if (text) result[match[1]] = text;
-    } catch {
-      // Preskoči prompt koji se ne može pročitati.
-    }
-  }
-  return result;
 }

@@ -725,9 +725,6 @@ function bindResponseListeners() {
   });
 
   selfCheck.bind(document.querySelector("#task-content-panel"), toggleSelfCheck);
-  window.AsistentAI?.bind(document.querySelector("#task-content-panel"), aiExplainContext, {
-    official: true,
-  });
 }
 
 function toggleSelfCheck(question) {
@@ -874,35 +871,10 @@ function renderClosedQuestionResponse(question) {
         ${selfCheck.renderButton(question, {
           hidden: simulation.active || checked,
         })}
-        ${simulation.active || checked ? "" : aiExplainButton(question)}
       </div>
       ${renderClosedFeedback(question, answer)}
     </fieldset>
   `;
-}
-
-// Asistent objašnjava samo zadatke višestrukoga izbora (ABCD), ne i alternativni
-// izbor, dopunjavanje, kratke ni produžene odgovore.
-function aiExplainButton(question) {
-  if (activeTaskTypeId !== "visestruki-izbor") return "";
-  return window.AsistentAI?.renderButton(question, { official: true }) || "";
-}
-
-// Kontekst koji asistent treba: slika zadatka (za OCR), broj zadatka i točan odgovor.
-function aiExplainContext(question) {
-  const number = String(question);
-  if (activeTaskTypeId !== "visestruki-izbor") return null;
-  const questionData = questionByNumber.get(number);
-  return {
-    subject: "Politika i gospodarstvo",
-    solver: "politics-choice",
-    examId: solverExam.id,
-    question: number,
-    kind: "choice",
-    correctAnswer: correctAnswers(number),
-    sourceImage: questionData?.sourceImage || null,
-    contextImages: Array.isArray(questionData?.contextImages) ? questionData.contextImages : [],
-  };
 }
 
 function renderChoice(question, option, answer) {

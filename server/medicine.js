@@ -78,7 +78,6 @@
         <div class="choice-list">${q.options.map((option) => `<label class="answer-choice${shown && option.id === q.answer ? " answer-choice--correct" : shown && option.id === answer ? " answer-choice--wrong" : ""}"><input type="radio" id="med-answer-${q.id}-${option.id}" name="medicine-answer-${q.id}" value="${option.id}" ${option.id === answer ? "checked" : ""}${simulation.inputDisabledAttribute()}><span>${option.id}</span></label>`).join("")}</div>
         <div class="solver-inline-actions">
           ${selfCheck.renderButton(q.id, { hidden: simulation.active || complete })}
-          ${simulation.active || complete || q.reviewIssue ? "" : window.AsistentAI?.renderButton(q.id, { official: true }) || ""}
         </div>
         ${shown ? `<small class="response-feedback">${correct ? "Točno." : `Točan odgovor: ${q.answer}.`}${q.reviewIssue ? ` ${escape(q.reviewIssue)}` : ""}</small>` : ""}
       </fieldset>`;
@@ -137,12 +136,6 @@
       root.querySelector("#med-content").scrollIntoView({ block: "start" });
     });
     window.SolverControls.bindQuickSelect({ root, navId: "med-quickselect", jumpId: "med-question-jump", onJump: jumpToQuestion });
-    // Tekst, ključ i crteže server uzima iz data/medicine.js prema id-u pitanja.
-    window.AsistentAI?.bindDelegated(root.querySelector("#med-content"), (id) => {
-      const index = questions.findIndex((q) => q.id === id);
-      if (index === -1) return null;
-      return { subject: questions[index].subject, solver: "medicine", examId: paper.id, question: id, label: index + 1, correctAnswer: questions[index].answer };
-    }, { official: true });
     updateSummary();
   }
   function updateSummary() {

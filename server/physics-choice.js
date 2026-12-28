@@ -794,9 +794,6 @@ function bindResponseListeners() {
     button.addEventListener("click", () => toggleOpenSolution(button));
   });
   selfCheck.bind(document.querySelector("#task-content-panel"), toggleSelfCheck);
-  window.AsistentAI?.bind(document.querySelector("#task-content-panel"), aiExplainContext, {
-    official: true,
-  });
 }
 
 function toggleSelfCheck(question) {
@@ -951,52 +948,10 @@ function renderQuestion(question) {
         ${selfCheck.renderButton(question, {
           hidden: simulation.active || checked,
         })}
-        ${simulation.active || checked ? "" : aiExplainButton(question)}
       </div>
       ${renderFeedback(question, answer)}
     </fieldset>
   `;
-}
-
-function aiExplainButton(question) {
-  return window.AsistentAI?.renderButton(question, { official: true }) || "";
-}
-
-// Kontekst koji asistent treba. Za višestruki izbor: slika zadatka (OCR) i točan
-// odgovor. Za otvorene zadatke: slika zadatka, dodatne stranice zadatka (ako ih
-// ima) i slika službenoga rješenja iz ključa koju model objašnjava korak po korak.
-function aiExplainContext(question) {
-  const number = String(question);
-  const questionData = questionByNumber.get(number);
-
-  if (questionData?.kind === taskTypes.open) {
-    const sources = questionData?.sourceImages || questionData?.sourceImage || null;
-    const sourceList = Array.isArray(sources) ? sources : sources ? [sources] : [];
-    const solution = questionData?.solutionImages || questionData?.solutionImage || null;
-    const solutionList = Array.isArray(solution) ? solution : solution ? [solution] : [];
-    return {
-      subject: "Fizika",
-      solver: "physics-choice",
-      examId: solverExam.id,
-      question: number,
-      kind: "open",
-      correctAnswer: [],
-      sourceImage: sourceList[0] || null,
-      solutionImage: solutionList[0] || null,
-      contextImages: sourceList.slice(1, 4),
-    };
-  }
-
-  return {
-    subject: "Fizika",
-    solver: "physics-choice",
-    examId: solverExam.id,
-    question: number,
-    kind: "choice",
-    correctAnswer: correctAnswers(number),
-    sourceImage: questionData?.sourceImage || null,
-    contextImages: [],
-  };
 }
 
 function renderChoice(question, option, answer) {
@@ -1053,7 +1008,6 @@ function renderOpenSolution(question) {
           Otvori rješenje
         </button>
         ${renderOpenScoreInput(question)}
-        ${simulation.active ? "" : aiExplainButton(question.number)}
       </div>
       <div class="physics-open-solution__body" id="${bodyId}" hidden>
         ${solutionImage}
