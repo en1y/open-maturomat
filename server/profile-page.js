@@ -441,6 +441,9 @@
       window.AsistentTheme.set(next);
       toggle.setAttribute("aria-checked", next === "dark" ? "true" : "false");
     });
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+      toggle.setAttribute("aria-checked", window.AsistentTheme.get() === "dark" ? "true" : "false");
+    });
   }
 
   function wireCookieToggle() {

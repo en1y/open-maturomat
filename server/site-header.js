@@ -225,6 +225,7 @@
     };
 
     syncState();
+    window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", syncState);
 
     toggle.addEventListener("click", () => {
       const theme = window.AsistentTheme;

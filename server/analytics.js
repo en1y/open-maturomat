@@ -1,17 +1,21 @@
 // Colour theme bootstrap.
 // analytics.js is the first parser-blocking <head> script on every page, so
-// applying the persisted theme here runs before first paint and avoids a flash
-// of light mode for users who chose dark. Default is light (no attribute set).
-// The toggle lives in profile settings and drives this via window.AsistentTheme.
+// applying the theme here runs before first paint and avoids a flash of the
+// wrong one. Until the user picks a theme, the browser's setting is followed.
+// The header and profile toggles drive this via window.AsistentTheme.
 (() => {
   const THEME_KEY = "asistent-za-mature:theme";
 
+  const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
+
   const readTheme = () => {
     try {
-      return localStorage.getItem(THEME_KEY) === "dark" ? "dark" : "light";
+      const saved = localStorage.getItem(THEME_KEY);
+      if (saved === "dark" || saved === "light") return saved;
     } catch {
-      return "light";
+      // Fall through to the browser's setting.
     }
+    return systemDark.matches ? "dark" : "light";
   };
 
   const applyTheme = (theme) => {
@@ -32,6 +36,7 @@
   };
 
   applyTheme(readTheme());
+  systemDark.addEventListener("change", () => applyTheme(readTheme()));
 
   window.AsistentTheme = {
     STORAGE_KEY: THEME_KEY,
