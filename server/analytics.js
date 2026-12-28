@@ -42,8 +42,8 @@
 })();
 
 (() => {
-  const measurementId = "G-3W2D6EJZ94";
-  const clarityTagId = "x0a1kkmiqz";
+  const measurementId = window.SITE_CONFIG?.gaMeasurementId || "";
+  const clarityTagId = window.SITE_CONFIG?.clarityTagId || "";
   const loginPendingKey = "azm_analytics_login_pending";
   const consentKey = "asistent-za-mature:cookie-consent";
   // Holds the choice for this page view when localStorage is unavailable.
@@ -317,6 +317,7 @@
   }
 
   function loadGoogleAnalytics() {
+    if (!measurementId) return;
     if (document.querySelector(`[data-ga4-tag="${measurementId}"]`)) return;
 
     const script = document.createElement("script");
@@ -327,6 +328,7 @@
   }
 
   function loadClarity() {
+    if (!clarityTagId) return;
     if (document.querySelector(`[data-clarity-tag="${clarityTagId}"]`)) {
       applyClarityConsent();
       setClarityContext();
@@ -378,6 +380,7 @@
   }
 
   function renderConsentPrompt() {
+    if (!measurementId && !clarityTagId) return;
     if (readConsent() || document.querySelector(".cookie-consent")) return;
 
     const prompt = document.createElement("div");
@@ -405,7 +408,7 @@
   window.gtag("set", "ads_data_redaction", true);
   window.gtag("js", new Date());
   const context = pageContext();
-  window.gtag("config", measurementId, {
+  if (measurementId) window.gtag("config", measurementId, {
     ...context,
     allow_ad_personalization_signals: false,
     allow_google_signals: false,

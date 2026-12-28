@@ -15,7 +15,7 @@
     "asistent-za-mature:abcd-choice:",
   ];
   const canonicalOrigin = "https://maturomat.com";
-  const legacyPracticeHosts = new Set(["matura.jandric.com"]);
+  const legacyPracticeHosts = new Set(window.SITE_CONFIG?.legacyHosts || []);
   const migrationWindowNameType = "asistent-za-mature:practice-migration";
   const maxSimulationAttempts = 200;
   const maxPracticeItems = 500;

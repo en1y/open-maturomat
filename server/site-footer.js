@@ -6,6 +6,8 @@
     window.location.pathname.endsWith("/medicina.html") ||
     new URLSearchParams(window.location.search).get("predmet") === "Prijemni za medicinu";
 
+  const githubUrl = window.SITE_CONFIG?.githubUrl;
+
   siteFooterRoot.outerHTML = `
     <footer class="site-footer">
       <div class="container site-footer__inner">
@@ -37,18 +39,18 @@
             >
           </p>`}
         </div>
-        <div class="footer-actions">
+        ${githubUrl ? `<div class="footer-actions">
           <a
             class="footer-github"
-            href="https://github.com/jakovjj/matura_assistant"
+            href="${githubUrl}"
             target="_blank"
             rel="noreferrer"
-            aria-label="GitHub repozitorij projekta jakovjj/matura_assistant"
+            aria-label="GitHub repozitorij"
             title="GitHub repozitorij"
           >
             <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="./assets/phosphor-icons.svg#github-logo"></use></svg>
           </a>
-        </div>
+        </div>` : ""}
       </div>
     </footer>
   `;

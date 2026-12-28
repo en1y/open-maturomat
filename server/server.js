@@ -66,6 +66,18 @@ const config = {
     rootDir,
     process.env.PAGEVIEW_VISITORS_FILE || "var/pageviews-visitors.json",
   ),
+  // Javni podaci o vlasniku stranice; poslužuju se pregledniku kao window.SITE_CONFIG.
+  // E-mail je obrnut da ga jednostavni skupljači adresa ne pročitaju iz HTML-a.
+  site: {
+    contactEmail: Array.from(String(process.env.CONTACT_EMAIL || "").trim()).reverse().join(""),
+    githubUrl: normalizeHttpsUrl(process.env.GITHUB_URL),
+    gaMeasurementId: String(process.env.GA_MEASUREMENT_ID || "").trim(),
+    clarityTagId: String(process.env.CLARITY_TAG_ID || "").trim(),
+    legacyHosts: String(process.env.LEGACY_HOSTS || "")
+      .split(",")
+      .map((host) => host.trim().toLowerCase())
+      .filter(Boolean),
+  },
   visitorCookieName: process.env.VISITOR_COOKIE_NAME || "azm_vid",
   visitorTtlMs: readPositiveNumber(process.env.VISITOR_TTL_DAYS, 365) * 24 * 60 * 60 * 1000,
 };
@@ -2231,7 +2243,7 @@ async function serveStaticFile(request, response, url) {
   // HTML itself is revalidated, so an ordinary reload picks up edited assets.
   if (path.extname(filePath).toLowerCase() === ".html") {
     const html = await fsp.readFile(filePath, "utf8");
-    const source = await versionHtmlAssets(html, pathname);
+    const source = injectSiteConfig(await versionHtmlAssets(html, pathname));
     response.writeHead(200, {
       "Cache-Control": "no-cache, must-revalidate",
       "Content-Length": Buffer.byteLength(source),
@@ -4672,6 +4684,12 @@ function isGeneratedSeoDirectoryPath(pathname) {
   );
 }
 
+// Prije svih skripti, jer ih analytics.js čita već u <head>.
+function injectSiteConfig(html) {
+  const json = JSON.stringify(config.site).replaceAll("<", "\\u003c");
+  return html.replace("<head>", () => `<head><script>window.SITE_CONFIG=${json}</script>`);
+}
+
 async function versionHtmlAssets(html, pathname) {
   const baseHref = html.match(/<base\s+href=["']([^"']+)["']/i)?.[1];
   const baseUrl = new URL(baseHref || pathname, "https://maturomat.com");
@@ -4732,6 +4750,15 @@ function cacheHeaderFor(filePath) {
 function readPositiveNumber(value, fallback) {
   const parsed = Number(value);
   return Number.isFinite(parsed) && parsed > 0 ? parsed : fallback;
+}
+
+function normalizeHttpsUrl(value) {
+  try {
+    const url = new URL(String(value || "").trim());
+    return url.protocol === "https:" ? url.href : "";
+  } catch {
+    return "";
+  }
 }
 
 function loadEnvFile(filePath) {

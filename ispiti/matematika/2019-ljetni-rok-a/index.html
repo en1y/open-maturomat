@@ -68,8 +68,6 @@
               <div
                 class="source-note__contact"
                 data-contact-email
-                data-contact-user="vokaj"
-                data-contact-host="moc.cirdnaj"
               >
                 <span>Kontakt:</span>
                 <button
@@ -296,18 +294,19 @@
         const revealButton = contact.querySelector("[data-contact-email-reveal]");
         if (!revealButton) return;
 
-        const reverse = (value) => Array.from(value || "").reverse().join("");
-        const user = reverse(contact.dataset.contactUser);
-        const host = reverse(contact.dataset.contactHost);
-        if (!user || !host) return;
+        const email = Array.from(window.SITE_CONFIG?.contactEmail || "").reverse().join("");
+        if (!email) {
+          contact.remove();
+          return;
+        }
 
         revealButton.addEventListener(
           "click",
           () => {
             const link = document.createElement("a");
             link.className = "source-note__contact-link";
-            link.href = `mailto:${user}@${host}`;
-            link.textContent = `${user}@${host}`;
+            link.href = `mailto:${email}`;
+            link.textContent = `${email}`;
             revealButton.replaceWith(link);
             link.focus();
           },
