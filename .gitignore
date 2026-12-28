@@ -1,0 +1,40 @@
+.env
+node_modules/
+var/
+/var/feedback/
+/var/users/
+/var/*.sqlite*
+files/ncvvo/
+files/interactive/english-listening/**/audio/
+files/interactive/german-listening/**/audio/
+scripts/__pycache__/
+*.pyc
+
+# Agent-authored project docs / instructions (keep local, out of the repo)
+AGENTS.md
+ARCHITECTURE.md
+
+# Hidden subscription page (work in progress, not public yet)
+pretplata.html
+
+# Supplied medicine source scan is local reference material, not a public asset.
+assets/zadatci-za-upis-na-medicinski-fakultet-sveucilita-u-zagrebu-3nbsped-9789533680019_compress.pdf
+
+# Matura+ and billing (kept local, out of the repo)
+billing.js
+billing-client.js
+docs/billing.md
+tests/billing-browser.cjs
+tests/test_billing.js
+private/
+assets/matura+.png
+assets/matura+.webp
+assets/plus-page.css
+assets/plus-subject-strips.webp
+assets/plus-subject-strips-mobile.webp
+scripts/build_plus_background.py
+/.idea/inspectionProfiles/profiles_settings.xml
+/.idea/.gitignore
+/.idea/matura_assistant.iml
+/.idea/modules.xml
+/.idea/vcs.xml

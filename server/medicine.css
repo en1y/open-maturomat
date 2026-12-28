@@ -1,0 +1,18 @@
+.med-storage-error { color: #a33131; }
+.med-rich { line-height: 1.7; overflow-wrap: anywhere; }
+.med-rich p { margin: 0 0 12px; }
+.med-rich sub { font-size: .75em; }
+.med-figure { max-width: 100%; background: white; }
+.med-question .pdf-source-figure { margin: 14px 0; }
+.med-table-wrap { max-width: 100%; overflow: auto; margin: 14px 0; }
+.med-table-wrap table { border-collapse: collapse; font-size: .95rem; }
+.med-table-wrap caption { text-align: left; padding-bottom: 6px; }
+.med-table-wrap th, .med-table-wrap td { text-align: left; padding: 7px 13px; border: 1px solid var(--line, #d9e0e8); }
+.physics-source-option .med-rich { min-width: 0; padding-top: 2px; line-height: 1.5; }
+.physics-source-option .med-rich p:last-child { margin-bottom: 0; }
+.med-question .physics-source-option { cursor: pointer; }
+.med-question .med-rich > p:last-child { margin-bottom: 0; }
+.med-issue { margin: 10px 0 0; border-left: 3px solid #b08237; padding-left: 12px; font-size: .85rem; color: #654b28; }
+.med-result-table { width: 100%; border-collapse: collapse; margin: 16px 0; }
+.med-result-table td, .med-result-table th { text-align: left; padding: 7px; border-bottom: 1px solid var(--line, #dde3eb); }
+html[data-theme="dark"] .med-issue { color: #edd199; }
