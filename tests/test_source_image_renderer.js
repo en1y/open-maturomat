@@ -12,7 +12,7 @@ const context = {
   },
 };
 
-vm.runInNewContext(fs.readFileSync("source-image-viewer.js", "utf8"), context);
+vm.runInNewContext(fs.readFileSync("server/source-image-viewer.js", "utf8"), context);
 
 const source = {
   url: "page.png",

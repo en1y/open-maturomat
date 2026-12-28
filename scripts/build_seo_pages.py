@@ -22,7 +22,7 @@ from seo_urls import (
 )
 
 
-INDEX_FILE = ROOT / "index.html"
+INDEX_FILE = ROOT / "server" / "index.html"
 GENERATED_DIRS = [ROOT / "predmeti", ROOT / "ispiti"]
 SITE_NAME = "Maturomat"
 HOME_DESCRIPTION = (

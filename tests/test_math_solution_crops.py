@@ -53,7 +53,8 @@ class MathSolutionCropTest(unittest.TestCase):
     def test_rebuilt_data_changes_both_entrypoint_cache_keys(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            entrypoints = [root / "matematika.html", root / "app.js"]
+            (root / "server").mkdir()
+            entrypoints = [root / "server" / "matematika.html", root / "server" / "app.js"]
             for path in entrypoints:
                 path.write_text('"./data/math-choice.js?v=old"')
             with patch.object(builder, "ROOT", root), patch.object(

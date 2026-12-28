@@ -8,7 +8,7 @@ import xml.etree.ElementTree as ET
 from seo_urls import ROOT, exam_path, load_archive, site_url, subject_path
 
 
-OUTPUT_FILE = ROOT / "sitemap.xml"
+OUTPUT_FILE = ROOT / "server" / "sitemap.xml"
 SITEMAP_NAMESPACE = "http://www.sitemaps.org/schemas/sitemap/0.9"
 
 

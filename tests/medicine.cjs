@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const core = require('../medicine-core.js');
+const core = require('../server/medicine-core.js');
 const context = { window: {} };
 vm.runInNewContext(fs.readFileSync('data/medicine.js', 'utf8'), context);
 const data = context.window.MEDICINE_DATA;

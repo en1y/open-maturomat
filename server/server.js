@@ -7,9 +7,10 @@ const http = require("node:http");
 const path = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
 
-const rootDir = __dirname;
+const publicDir = __dirname;
+const rootDir = path.dirname(publicDir);
 const cropStore = require("./crop-store.js").createCropStore(rootDir);
-loadEnvFile(path.join(rootDir, ".env"));
+loadEnvFile(path.join(publicDir, ".env"));
 
 const config = {
   authSecret: process.env.AUTH_SECRET || "",
@@ -2216,8 +2217,8 @@ async function serveStaticFile(request, response, url) {
     return;
   }
 
-  let filePath = path.resolve(rootDir, `.${pathname}`);
-  if (!filePath.startsWith(rootDir + path.sep)) {
+  let filePath = publicFilePath(pathname);
+  if (!filePath) {
     response.writeHead(403);
     response.end("Pristup nije dopušten.");
     return;
@@ -4585,6 +4586,13 @@ function contentType(filePath) {
   );
 }
 
+// "/app.js" je u server/, a "/data/exams.js" u korijenu projekta.
+function publicFilePath(pathname) {
+  const baseDir = pathname.lastIndexOf("/") === 0 ? publicDir : rootDir;
+  const filePath = path.resolve(baseDir, `.${pathname}`);
+  return filePath.startsWith(baseDir + path.sep) ? filePath : null;
+}
+
 function isPublicPath(pathname) {
   if (pathname.includes("/.")) return false;
 
@@ -4704,8 +4712,8 @@ async function versionHtmlAssets(html, pathname) {
     const reference = attribute[2];
     const assetUrl = new URL(reference, baseUrl);
     if (assetUrl.origin !== baseUrl.origin || !/\.(?:js|css)$/i.test(assetUrl.pathname)) continue;
-    const assetPath = path.resolve(rootDir, `.${decodeURIComponent(assetUrl.pathname)}`);
-    if (!assetPath.startsWith(rootDir + path.sep)) continue;
+    const assetPath = publicFilePath(decodeURIComponent(assetUrl.pathname));
+    if (!assetPath) continue;
     if (!revisions.has(assetPath)) {
       try {
         const assetStat = await fsp.stat(assetPath);
@@ -4722,7 +4730,7 @@ async function versionHtmlAssets(html, pathname) {
     const reference = attribute[2];
     const assetUrl = new URL(reference, baseUrl);
     if (assetUrl.origin !== baseUrl.origin || !/\.(?:js|css)$/i.test(assetUrl.pathname)) return tag;
-    const assetPath = path.resolve(rootDir, `.${decodeURIComponent(assetUrl.pathname)}`);
+    const assetPath = publicFilePath(decodeURIComponent(assetUrl.pathname));
     const revision = revisions.get(assetPath);
     if (!revision) return tag;
     const originalUrl = new URL(reference, baseUrl);

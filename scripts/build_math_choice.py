@@ -2170,7 +2170,7 @@ def write_payload(exams: list[dict[str, Any]]) -> None:
     # Change both entry points whenever the generated data changes so corrected
     # crops cannot remain hidden behind an older cached index.
     revision = hashlib.sha256(serialized.encode("utf-8")).hexdigest()[:12]
-    for entrypoint in (ROOT / "matematika.html", ROOT / "app.js"):
+    for entrypoint in (ROOT / "server" / "matematika.html", ROOT / "server" / "app.js"):
         text = entrypoint.read_text(encoding="utf-8")
         updated = re.sub(
             r"\./data/math-choice\.js(?:\?v=[^\s\"']+)?",

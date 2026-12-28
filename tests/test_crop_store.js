@@ -2,7 +2,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {createCropStore} = require('../crop-store');
+const {createCropStore} = require('../server/crop-store');
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'matura-crops-'));
 try {
   fs.mkdirSync(path.join(root, 'data'));

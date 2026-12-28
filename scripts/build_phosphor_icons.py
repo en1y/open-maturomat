@@ -65,7 +65,7 @@ def main():
 '''.replace('ICON_DATA', json.dumps(icons, ensure_ascii=False, indent=2))
     (ROOT / 'assets/phosphor-icons.js').write_text(bundle)
     (ROOT / 'assets/phosphor-icons.svg').write_text(sprite)
-    (ROOT / 'lucide-icons.js').write_text(bundle)
+    (ROOT / 'server/lucide-icons.js').write_text(bundle)
     (ROOT / 'assets/lucide-icons.svg').write_text(sprite)
     with urlopen(f'{BASE}/LICENSE', timeout=30) as response:
         (ROOT / 'assets/phosphor/LICENSE').write_bytes(response.read())

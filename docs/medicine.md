@@ -161,7 +161,7 @@ selection and subject tabs. Catalog questions retain their source order.
 node tests/medicine.cjs
 PLAYWRIGHT_MODULE=/path/to/playwright CHROMIUM_PATH=/path/to/chrome \
   MEDICINE_ORIGIN=http://127.0.0.1:8080 node tests/medicine-browser.cjs
-node --check app.js
+node --check server/app.js
 python3 -m py_compile scripts/fetch_ncvvo.py scripts/ocr_medicine.py scripts/build_medicine.py
 ```
 

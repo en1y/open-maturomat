@@ -11,11 +11,13 @@ class GeneratedDataRevisionTest(unittest.TestCase):
     def test_refresh_updates_solver_and_cached_home_loader(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            (root / "index.html").write_text('<script src="./app.js?v=old"></script>')
-            (root / "solver.html").write_text('<script src="./data/example.js?v=old"></script>')
-            (root / "app.js").write_text('const url = "./data/example.js?v=old";')
+            pages = root / "server"
+            pages.mkdir()
+            (pages / "index.html").write_text('<script src="./app.js?v=old"></script>')
+            (pages / "solver.html").write_text('<script src="./data/example.js?v=old"></script>')
+            (pages / "app.js").write_text('const url = "./data/example.js?v=old";')
             update_data_revision(root, root / "data/example.js", "first")
-            paths = [root / name for name in ["index.html", "solver.html", "app.js"]]
+            paths = [pages / name for name in ["index.html", "solver.html", "app.js"]]
             first = [p.read_text() for p in paths]
             self.assertTrue(all("?v=old" not in text for text in first))
             update_data_revision(root, root / "data/example.js", "first")

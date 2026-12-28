@@ -9,7 +9,8 @@ def update_data_revision(root: Path, output: Path, serialized: str) -> None:
     revision = hashlib.sha256(serialized.encode("utf-8")).hexdigest()[:12]
     url = "./" + output.relative_to(root).as_posix()
     pattern = re.escape(url) + r"(?:\?v=[^\s\"']+)?"
-    for path in [*root.glob("*.html"), root / "app.js"]:
+    pages = root / "server"
+    for path in [*pages.glob("*.html"), pages / "app.js"]:
         if not path.is_file():
             continue
         text = path.read_text(encoding="utf-8")
@@ -17,10 +18,10 @@ def update_data_revision(root: Path, output: Path, serialized: str) -> None:
         if updated != text:
             path.write_text(updated, encoding="utf-8")
     # The home page loads these indexes through app.js, which is itself cached.
-    app = root / "app.js"
+    app = pages / "app.js"
     if app.is_file():
         app_revision = hashlib.sha256(app.read_bytes()).hexdigest()[:12]
-        for path in root.glob("*.html"):
+        for path in pages.glob("*.html"):
             text = path.read_text(encoding="utf-8")
             updated = re.sub(
                 r"\./app\.js(?:\?v=[^\s\"']+)?",
