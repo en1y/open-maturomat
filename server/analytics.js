@@ -238,12 +238,16 @@
       track("subject_open", targetParameters(control));
       return;
     }
-    if (control.matches(".exam-actions .primary-button")) {
+    if (control.matches(".exam-actions .primary-button, [data-open-exam]")) {
       track("exam_open", targetParameters(control));
       return;
     }
-    if (control.matches(".download-icon-link")) {
+    if (control.matches(".download-icon-link, [data-exam-download]")) {
       track("exam_download", targetParameters(control));
+      return;
+    }
+    if (control.matches(".exam-menu [data-simulation-start-link]")) {
+      track("simulation_open", targetParameters(control));
       return;
     }
     if (control.closest(".practice-exam-row__actions")) {

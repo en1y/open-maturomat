@@ -166,6 +166,24 @@ const subjectImages = {
   Sociologija: "sociology-crowd",
 };
 
+const subjectGenitiveLabels = {
+  Biologija: "biologije",
+  "Engleski jezik": "engleskog jezika",
+  Filozofija: "filozofije",
+  Fizika: "fizike",
+  Geografija: "geografije",
+  "Hrvatski jezik": "hrvatskog jezika",
+  Informatika: "informatike",
+  Kemija: "kemije",
+  "Likovna umjetnost": "likovne umjetnosti",
+  Matematika: "matematike",
+  "Njemački jezik": "njemačkog jezika",
+  "Politika i gospodarstvo": "politike i gospodarstva",
+  Povijest: "povijesti",
+  Psihologija: "psihologije",
+  Sociologija: "sociologije",
+};
+
 const subjectAccusativeLabels = {
   Biologija: "Biologiju",
   "Engleski jezik": "Engleski jezik",
@@ -241,7 +259,7 @@ if (!appRoot) {
   throw new Error("Nedostaje korijenski element aplikacije.");
 }
 
-let yearNavigationCleanup = null;
+let initialYearShown = false;
 let renderAppRequestId = 0;
 let serverSimulationAttempts = [];
 let serverSimulationAttemptsLoaded = false;
@@ -878,12 +896,6 @@ function subjectAccusative(subject) {
 
 function subjectCatalogUrl(subject) {
   return subjectCatalogs[subject] || "";
-}
-
-function downloadIcon() {
-  return `
-    <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><use href="./assets/phosphor-icons.svg#download-simple"></use></svg>
-  `;
 }
 
 function formatLevel(level) {
@@ -2633,49 +2645,6 @@ function bestSimulationPercentages(exam, attempts) {
   });
 }
 
-function percentageTone(percentage) {
-  if (percentage >= 85) return "excellent";
-  if (percentage >= 70) return "good";
-  if (percentage >= 50) return "medium";
-  if (percentage >= 30) return "low";
-  return "poor";
-}
-
-function renderBestSimulationPercentageCircle(result) {
-  const percentage = Math.max(0, Math.min(100, Math.round(numberOrNull(result.percentage) ?? 0)));
-  const tone = result.hasResult ? percentageTone(percentage) : "empty";
-  const title = result.hasResult
-    ? `${result.label}: ${percentage}%`
-    : `${result.label}: nema rezultata`;
-  const text = result.hasResult ? `${percentage}%` : "-";
-  return `<span class="subject-best-score subject-best-score--${tone}" title="${escapeHtml(
-    title,
-  )}">${escapeHtml(text)}</span>`;
-}
-
-function renderBestSimulationPercentages(results) {
-  const safeResults = results.length
-    ? results
-    : [{ label: "Ispit", percentage: 0 }];
-  const label = safeResults
-    .map((result) => {
-      const percentage = Math.max(0, Math.min(100, Math.round(numberOrNull(result.percentage) ?? 0)));
-      return result.hasResult ? `${result.label}: ${percentage}%` : `${result.label}: nema rezultata`;
-    })
-    .join(", ");
-
-  const content = safeResults
-    .map(
-      (result, index) =>
-        `${index ? '<span class="subject-best-scores__separator" aria-hidden="true">/</span>' : ""}${renderBestSimulationPercentageCircle(result)}`,
-    )
-    .join("");
-
-  return `<span class="subject-best-scores" aria-label="${escapeHtml(
-    `Najbolji rezultati - ${label}`,
-  )}">${content}</span>`;
-}
-
 function progressMeter(percent, label) {
   const value = Math.max(0, Math.min(100, percent));
   return `
@@ -2815,7 +2784,6 @@ function solverDataReady(keys) {
 }
 
 function renderDataLoading(currentRoute) {
-  cleanupYearNavigation();
   const isExam = Boolean(currentRoute?.examId);
   const rowCount = isExam ? 3 : 6;
   const rows = Array.from(
@@ -2901,7 +2869,6 @@ function syncHomeHeadingVisibility(currentRoute) {
 }
 
 function renderHome() {
-  cleanupYearNavigation();
   setHomeSeo();
 
   appRoot.innerHTML = `
@@ -3013,7 +2980,6 @@ function renderMedicineExamRow(set) {
 }
 
 function renderMedicineAdmissionPage() {
-  cleanupYearNavigation();
   const canonicalUrl = new URL(medicineAdmission.url, siteOrigin).href;
   const description = "Prijemni za medicinu: nasumični ispit od 120 pitanja te katalozi zadataka iz biologije, fizike i kemije.";
   setPageSeo({
@@ -3171,207 +3137,89 @@ function renderSubjectCard(subject) {
 }
 
 function renderSubjectPage(subject) {
-  cleanupYearNavigation();
   setSubjectSeo(subject);
-  const colorStyle = ` style="--subject-color: ${subjectColor(subject)}"`;
   const catalogUrl = subjectCatalogUrl(subject);
-  const catalogButton = catalogUrl
-    ? `
-        <a
-          class="subject-catalog-link"
-          href="${escapeHtml(catalogUrl)}"
-          target="_blank"
-          rel="noreferrer"
-          aria-label="Preuzmi ispitni katalog za ${escapeHtml(subject)}"
-        >
-          ${downloadIcon()}
-          <span class="subject-catalog-link__label subject-catalog-link__label--full">Ispitni katalog</span>
-          <span class="subject-catalog-link__label subject-catalog-link__label--short">Katalog</span>
-        </a>`
-    : "";
+  const archive = exams.filter((exam) => exam.subject === subject);
+  const years = archive.map((exam) => exam.year);
+  const count = croatianCount(archive.length, "ispit", "ispita", "ispita");
+  const thresholdNote = gradeThresholdNote({ subject });
 
   appRoot.innerHTML = `
-    <div class="subject-page"${colorStyle}>
-      <div class="subject-page__intro${catalogUrl ? " subject-page__intro--with-catalog" : ""}">
-        <a class="back-link back-link--home" href="./" aria-label="Svi predmeti">
-          ${icon("house", "back-link__icon back-link__icon--desktop")}
-          ${icon("arrow-left", "back-link__icon back-link__icon--mobile")}
-          <span class="back-link__label">Svi predmeti</span>
-        </a>
-        <div class="subject-title-row">
-          <span class="subject-symbol">
-            ${subjectIcon(subject, "subject-symbol__icon")}
-          </span>
-          <h2>${escapeHtml(subject)}</h2>
-        </div>
-        ${catalogButton}
-      </div>
+    <div class="subject-page matura-page" style="--subject-color: ${subjectColor(subject)}; --subject-image: url('./assets/subjects/${subjectImage(subject)}.webp')">
+      <a class="back-link" href="./">
+        ${icon("house", "back-link__icon")}
+        <span>Svi predmeti</span>
+      </a>
 
-      <div class="practice-layout">
-        <aside class="filters practice-filters" aria-label="Brza navigacija po godinama ispita">
-          <div class="filters__heading">
-            <h2>Godine ispita</h2>
+      <section class="matura-overview" aria-labelledby="matura-title">
+        <header class="matura-hero">
+          <div class="matura-hero__text">
+            <h1 id="matura-title">Matura iz ${escapeHtml(subjectGenitiveLabels[subject] || subject)}</h1>
+            <p>${count}, od ${Math.min(...years)}. do ${Math.max(...years)}.</p>
           </div>
+          <div class="matura-hero__art">
+            ${catalogUrl ? `<a
+              class="subject-catalog-link"
+              href="${escapeHtml(catalogUrl)}"
+              target="_blank"
+              rel="noreferrer"
+              aria-label="Preuzmi ispitni katalog za ${escapeHtml(subjectAccusative(subject))}"
+            >${icon("download-simple", "")}<span>Ispitni katalog</span></a>` : ""}
+          </div>
+        </header>
 
-          <nav class="year-jump-list" id="year-jump-list" aria-label="Godine ispita"></nav>
-          ${renderGradeThresholds({ subject })}
-        </aside>
-
-        <div class="subject-results">
-          ${renderSubjectLevelFilter(subject)}
-          <div id="subject-exam-list"></div>
+        <div class="matura-progress">
+          <div class="matura-progress__heading">
+            <div>
+              <h2>Tvoj napredak</h2>
+              <p data-matura-counts></p>
+            </div>
+            ${renderSubjectLevelFilter(subject)}
+          </div>
+          <div class="matura-tiles" data-matura-tiles></div>
+          <div class="matura-legend">
+            <span>${termIcon("jesenski rok")}Jesenski rok</span>
+            <span>${termIcon("ljetni rok")}Ljetni rok</span>
+            <span><i class="matura-legend__swatch matura-legend__swatch--done"></i>Riješeno</span>
+            <span><i class="matura-legend__swatch matura-legend__swatch--started"></i>Započeto</span>
+          </div>
         </div>
-      </div>
+
+        <div class="matura-grades">
+          <h2>Pragovi ocjena</h2>
+          ${gradeThresholds({ subject })
+            .map(({ grade, label, range }) => `<span><strong>${grade}</strong> ${label.toLowerCase()} ${range}</span>`)
+            .join("")}
+          ${thresholdNote ? `<p>${escapeHtml(thresholdNote)}</p>` : ""}
+        </div>
+      </section>
+
+      <div class="matura-years" data-matura-years></div>
       <dialog class="exam-selection-dialog" aria-labelledby="exam-selection-title" data-exam-selection-dialog></dialog>
     </div>
   `;
 
-  const levelFilter = appRoot.querySelector("[data-subject-level-filter]");
-  levelFilter?.addEventListener("change", (event) => {
+  appRoot.querySelector("[data-subject-level-filter]")?.addEventListener("change", (event) => {
     window.AsistentProfile?.setSubjectLevel(subject, event.target.value);
-    cleanupYearNavigation();
-    renderSubjectYearNavigation(subject);
-    renderSubjectExamList(subject);
-    setupYearNavigation();
+    renderSubjectExams(subject);
   });
-  renderSubjectYearNavigation(subject);
-  renderSubjectExamList(subject);
-  setupYearNavigation();
-}
+  renderSubjectExams(subject);
 
-function cleanupYearNavigation() {
-  if (!yearNavigationCleanup) return;
-
-  yearNavigationCleanup();
-  yearNavigationCleanup = null;
-}
-
-function subjectYears(subject) {
-  return [
-    ...new Set(subjectExams(subject).map((exam) => exam.year)),
-  ].sort((a, b) => b - a);
-}
-
-function activeYearFromHash(years) {
-  const hashMatch = window.location.hash.match(/^#year-(\d{4})$/);
-  if (!hashMatch) return years[0] || "";
-
-  const hashYear = Number(hashMatch[1]);
-  return years.includes(hashYear) ? hashYear : years[0] || "";
-}
-
-function renderSubjectYearNavigation(subject) {
-  const years = subjectYears(subject);
-  const activeYear = activeYearFromHash(years);
-
-  appRoot.querySelector("#year-jump-list").innerHTML = years
-    .map((year) => renderYearJumpLink(year, year === activeYear))
-    .join("");
-}
-
-function renderYearJumpLink(year, active) {
-  return `
-    <a
-      class="year-jump-link${active ? " year-jump-link--active" : ""}"
-      href="#year-${year}"
-      data-year-link="${year}"
-      ${active ? 'aria-current="location"' : ""}
-    >
-      ${year}.
-    </a>
-  `;
-}
-
-function setupYearNavigation() {
-  const nav = appRoot.querySelector("#year-jump-list");
-  const sections = [...appRoot.querySelectorAll("[data-year-section]")];
-
-  if (!nav || !sections.length) return;
-
-  let pendingFrame = 0;
-
-  const setActiveYear = (year) => {
-    nav.querySelectorAll("[data-year-link]").forEach((link) => {
-      const active = link.dataset.yearLink === year;
-      link.classList.toggle("year-jump-link--active", active);
-
-      if (active) {
-        link.setAttribute("aria-current", "location");
-      } else {
-        link.removeAttribute("aria-current");
-      }
-    });
-  };
-
-  const updateActiveYear = () => {
-    pendingFrame = 0;
-
-    const threshold = Math.min(window.innerHeight * 0.35, 220);
-    let activeSection = sections[0];
-
-    for (const section of sections) {
-      if (section.getBoundingClientRect().top <= threshold) {
-        activeSection = section;
-      } else {
-        break;
-      }
-    }
-
-    setActiveYear(activeSection.dataset.yearSection);
-  };
-
-  const requestActiveYearUpdate = () => {
-    if (pendingFrame) return;
-    pendingFrame = window.requestAnimationFrame(updateActiveYear);
-  };
-
-  const jumpToYearSection = (section) => {
-    document.documentElement.style.scrollBehavior = "auto";
-    section.scrollIntoView({ block: "start" });
-
-    window.requestAnimationFrame(() => {
-      document.documentElement.style.scrollBehavior = "";
-    });
-  };
-
-  const handleYearClick = (event) => {
-    const link = event.target.closest("[data-year-link]");
-    if (!link) return;
-
-    const year = link.dataset.yearLink;
-    const section = document.getElementById(`year-${year}`);
-    if (!section) return;
-
-    event.preventDefault();
-    setActiveYear(year);
-    history.pushState(null, "", link.getAttribute("href"));
-    jumpToYearSection(section);
-  };
-
-  nav.addEventListener("click", handleYearClick);
-  window.addEventListener("scroll", requestActiveYearUpdate, { passive: true });
-  window.addEventListener("resize", requestActiveYearUpdate);
-  window.addEventListener("hashchange", requestActiveYearUpdate);
-
-  requestActiveYearUpdate();
-
-  const hashTargetId = window.location.hash.slice(1);
-  if (hashTargetId.startsWith("year-")) {
-    const hashTarget = document.getElementById(hashTargetId);
-    if (hashTarget) {
-      window.requestAnimationFrame(() => jumpToYearSection(hashTarget));
+  // Sadržaj nastaje tek nakon učitavanja, pa preglednik sam ne skoči na #year-….
+  if (!initialYearShown) {
+    initialYearShown = true;
+    if (/^#year-\d{4}$/.test(window.location.hash)) {
+      document.getElementById(window.location.hash.slice(1))?.scrollIntoView();
     }
   }
+}
 
-  yearNavigationCleanup = () => {
-    if (pendingFrame) {
-      window.cancelAnimationFrame(pendingFrame);
-    }
-    nav.removeEventListener("click", handleYearClick);
-    window.removeEventListener("scroll", requestActiveYearUpdate);
-    window.removeEventListener("resize", requestActiveYearUpdate);
-    window.removeEventListener("hashchange", requestActiveYearUpdate);
-  };
+function croatianCount(count, one, few, many) {
+  const units = count % 10;
+  const tens = count % 100;
+  if (units === 1 && tens !== 11) return `${count} ${one}`;
+  if (units >= 2 && units <= 4 && (tens < 12 || tens > 14)) return `${count} ${few}`;
+  return `${count} ${many}`;
 }
 
 function renderSubjectLevelFilter(subject) {
@@ -3403,120 +3251,152 @@ function compareExams(a, b) {
   return (a.level || "").localeCompare(b.level || "", "hr");
 }
 
-function renderSubjectExamList(subject) {
-  const filtered = subjectExams(subject);
-  const simulationAttempts = allSimulationAttempts();
-
-  if (!filtered.length) {
-    appRoot.querySelector("#subject-exam-list").innerHTML = `
-      <div class="empty-state">
-        <h3>Nema ispita</h3>
-        <p>Za odabrani predmet trenutačno nema dostupnih paketa.</p>
-      </div>
-    `;
-    return;
-  }
-
+function renderSubjectExams(subject) {
+  const attempts = allSimulationAttempts();
+  const items = subjectExams(subject).map((exam) => subjectExamItem(exam, attempts));
   const byYear = new Map();
-  for (const exam of filtered) {
-    if (!byYear.has(exam.year)) byYear.set(exam.year, []);
-    byYear.get(exam.year).push(exam);
+  for (const item of items) {
+    if (!byYear.has(item.exam.year)) byYear.set(item.exam.year, []);
+    byYear.get(item.exam.year).push(item);
+  }
+  const years = [...byYear.entries()];
+  const done = items.filter((item) => item.state === "done").length;
+  const started = items.filter((item) => item.state === "started").length;
+
+  appRoot.querySelector("[data-matura-counts]").textContent = [
+    croatianCount(done, "riješen", "riješena", "riješenih"),
+    croatianCount(started, "započet", "započeta", "započetih"),
+    croatianCount(items.length - done - started, "preostao", "preostala", "preostalih"),
+  ].join(", ");
+
+  // Skupine od četiri godine prelamaju se u novi red na užim zaslonima.
+  const groups = [];
+  for (let index = 0; index < years.length; index += 4) groups.push(years.slice(index, index + 4));
+  appRoot.querySelector("[data-matura-tiles]").innerHTML = groups
+    .map((group) => renderExamTileGroup(subject, group))
+    .join("");
+
+  appRoot.querySelector("[data-matura-years]").innerHTML = years
+    .map(([year, yearItems]) => `
+      <section class="matura-year" id="year-${year}">
+        <h2>${year}.</h2>
+        <ul>${yearItems.map(renderExamRow).join("")}</ul>
+      </section>`)
+    .join("");
+}
+
+function subjectExamItem(exam, attempts) {
+  const parts = interactiveParts(exam);
+  const progress = examProgress(exam);
+  // Započet ispit nikad ne prikazujemo kao 0 % ni kao 100 %.
+  const percent = progress.completed ? 100 : Math.max(1, Math.min(99, progress.percent));
+  const results = bestSimulationPercentages(exam, attempts);
+  let state = "new";
+  let status = "Nije započeto";
+  if (!parts.some((part) => part.available)) {
+    state = "unavailable";
+    status = "Vježba nije dostupna";
+  } else if (progress.completed) {
+    state = "done";
+    status = "Riješeno";
+  } else if (progress.status) {
+    state = "started";
+    status = `${percent} %`;
   }
 
-  appRoot.querySelector("#subject-exam-list").innerHTML = `
-    <div class="practice-table-wrap subject-exam-table-wrap">
-      <table class="practice-exam-table subject-exam-table">
-        <colgroup>
-          <col class="subject-exam-table__col-term" />
-          <col class="subject-exam-table__col-progress" />
-          <col class="subject-exam-table__col-best" />
-          <col class="subject-exam-table__col-actions" />
-        </colgroup>
-        <thead>
-          <tr>
-            <th><span class="visually-hidden">Godina, rok i razina</span></th>
-            <th>Napredak</th>
-            <th title="Najbolji rezultat virtualne mature">Najbolji rezultat</th>
-            <th>Materijali</th>
-          </tr>
-        </thead>
-        ${[...byYear.entries()]
-          .map(([year, yearExams]) => renderPracticeYearRows(year, yearExams, simulationAttempts))
-          .join("")}
-      </table>
-    </div>
-  `;
+  return {
+    exam,
+    percent,
+    state,
+    status,
+    best: results
+      .filter((result) => result.hasResult)
+      .map((result) => `${results.length > 1 ? `${result.label} ` : ""}${Math.round(result.percentage)} %`)
+      .join(", "),
+    label: `${exam.year}. ${normalizeTerm(exam.term)}${exam.level ? `, ${exam.level} razina` : ""}`,
+    simulations: parts.filter((part) => part.available && !isPreviewOnlyPart(part)),
+    term: normalizeTerm(exam.term),
+  };
 }
 
-function renderPracticeYearRows(year, yearExams, simulationAttempts) {
-  const hasLevels = yearExams.some((exam) => exam.level);
-
-  return `
-    <tbody
-      class="practice-year-group"
-      aria-label="${year}. godina"
-    >
-      ${yearExams
-        .map((exam, index) =>
-          renderSubjectExamRow(exam, hasLevels, simulationAttempts, index === 0 ? year : null),
-        )
-        .join("")}
-    </tbody>
-  `;
+function termIcon(term) {
+  if (term === "ljetni rok") return icon("sun", "term-icon term-icon--summer");
+  // Phosphor „leaf” (MIT); nije u generiranom podskupu ikona.
+  return '<svg class="term-icon term-icon--autumn" aria-hidden="true" focusable="false" viewBox="0 0 256 256"><path fill="currentColor" d="M223.45,40.07a8,8,0,0,0-7.52-7.52C139.8,28.08,78.82,51,52.82,94a87.09,87.09,0,0,0-12.76,49c.57,15.92,5.21,32,13.79,47.85l-19.51,19.5a8,8,0,0,0,11.32,11.32l19.5-19.51C81,210.73,97.09,215.37,113,215.94q1.67.06,3.33.06A86.93,86.93,0,0,0,162,203.18C205,177.18,227.93,116.21,223.45,40.07ZM153.75,189.5c-22.75,13.78-49.68,14-76.71.77l88.63-88.62a8,8,0,0,0-11.32-11.32L65.73,179c-13.19-27-13-54,.77-76.71,22.09-36.47,74.6-56.44,141.31-54.06C210.2,114.89,190.22,167.41,153.75,189.5Z"/></svg>';
 }
 
-function renderSubjectExamRow(exam, hasLevels, simulationAttempts, yearAnchor = null) {
-  const unavailable = !interactiveParts(exam).some((part) => part.available);
-  const progress = examProgress(exam);
-  const bestPercentages = bestSimulationPercentages(exam, simulationAttempts);
-  const yearAttributes = yearAnchor
-    ? ` class="practice-year-row-start" id="year-${yearAnchor}" data-year-section="${yearAnchor}"`
-    : "";
+function renderExamTileGroup(subject, group) {
+  const levels = [...new Set(group.flatMap(([, items]) => items.map((item) => item.exam.level || "")))]
+    .filter(Boolean)
+    .sort();
 
   return `
-    <tr${yearAttributes}${unavailable ? ' data-unavailable="true"' : ""}>
-      <td data-label="Rok">
-        <div class="subject-exam-table__exam-label">
-          <strong>${exam.year}. ${escapeHtml(formatTerm(exam.term))}</strong>
-          ${hasLevels ? levelBadge(exam.level) : ""}
+    <div class="matura-tile-group">
+      ${levels.length ? `<div class="matura-tile-levels" aria-hidden="true">${levels.map((level) => `<span>${level}</span>`).join("")}</div>` : ""}
+      ${group.map(([year, items]) => `
+        <div class="matura-tile-year">
+          ${[...new Set(items.map((item) => item.exam.level || ""))]
+            .map((level) => `<div class="matura-tile-row">${["jesenski rok", "ljetni rok"]
+              .map((term) => renderExamTile(items.find((item) => item.term === term && (item.exam.level || "") === level)))
+              .join("")}</div>`)
+            .join("")}
+          <a class="matura-tile-label" href="${subjectUrl(subject)}#year-${year}">${year}.</a>
+        </div>`).join("")}
+    </div>`;
+}
+
+function renderExamTile(item) {
+  if (!item) return '<span class="exam-tile exam-tile--empty"></span>';
+  const label = escapeHtml(`${item.label}: ${item.status.toLowerCase()}`);
+  const content = `${termIcon(item.term)}${item.state === "done"
+    ? '<svg class="exam-tile__check" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M4 13l5 5L20 6"></path></svg>'
+    : ""}`;
+  if (item.state === "unavailable") {
+    return `<span class="exam-tile exam-tile--unavailable" role="img" aria-label="${label}" title="${label}">${content}</span>`;
+  }
+  return `<a class="exam-tile exam-tile--${item.state}" style="--progress: ${item.percent}%" href="${examUrl(item.exam)}" data-open-exam="${escapeHtml(item.exam.id)}" aria-label="${label}" title="${label}">${content}</a>`;
+}
+
+function renderExamRow(item) {
+  const { exam, state } = item;
+  const unavailable = state === "unavailable";
+  const hasMeter = state === "done" || state === "started";
+  const tag = unavailable ? "div" : "a";
+  const link = unavailable ? "" : ` href="${examUrl(exam)}" data-open-exam="${escapeHtml(exam.id)}"`;
+
+  return `
+    <li class="exam-row exam-row--${state}">
+      <${tag} class="exam-row__link"${link}>
+        ${termIcon(item.term)}
+        <span class="exam-row__body">
+          <span class="exam-row__name">
+            <span>${escapeHtml(formatTerm(exam.term))}${exam.level ? levelBadge(exam.level) : ""}</span>
+            ${item.best ? `<small>Najbolja simulacija: ${escapeHtml(item.best)}</small>` : ""}
+          </span>
+          <span class="exam-row__status">
+            ${hasMeter ? progressMeter(item.percent, `Napredak: ${item.percent}%`) : ""}
+            <span>${item.status}</span>
+          </span>
+        </span>
+        ${unavailable ? "" : '<svg class="exam-row__caret" aria-hidden="true" focusable="false" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"></path></svg>'}
+      </${tag}>
+      <details class="exam-menu" name="exam-menu">
+        <summary aria-label="${escapeHtml(`Više mogućnosti: ${item.label}`)}">
+          <svg aria-hidden="true" focusable="false" viewBox="0 0 24 24"><circle cx="5" cy="12" r="2"></circle><circle cx="12" cy="12" r="2"></circle><circle cx="19" cy="12" r="2"></circle></svg>
+        </summary>
+        <div class="exam-menu__list">
+          ${item.simulations.map((part) => `<a
+            href="${escapeHtml(part.simulationHref)}"
+            data-simulation-start-link
+            data-simulation-duration="${escapeHtml(part.durationMinutes ?? "")}"
+          >${item.simulations.length > 1 ? `Simuliraj: ${escapeHtml(part.label)}` : "Simuliraj maturu"}</a>`).join("")}
+          <a href="${escapeHtml(exam.url)}" target="_blank" rel="noreferrer" data-exam-download>Preuzmi ispit (ZIP)</a>
         </div>
-      </td>
-      <td class="subject-exam-table__progress-cell" data-label="Napredak">
-        <div class="exam-progress">
-          <div class="exam-progress__meter-row">
-            ${progressMeter(progress.percent, `Napredak: ${progress.percent}%`)}
-            <strong class="exam-progress__percent">${progress.percent}%</strong>
-          </div>
-        </div>
-      </td>
-      <td class="subject-exam-table__best-cell" data-label="Rezultat">
-        ${renderBestSimulationPercentages(bestPercentages)}
-      </td>
-      <td data-label="Materijali">
-        <div class="subject-exam-table__actions-wrap">
-        ${unavailable ? '<span class="subject-exam-table__unavailable-label"><span>Vježba nije dostupna</span></span>' : ""}
-        <div class="exam-actions">
-          <a class="primary-button" ${unavailable ? 'aria-disabled="true"' : `href="${examUrl(exam)}" data-open-exam="${escapeHtml(exam.id)}"`}>Otvori maturu</a>
-          <a
-            class="download-icon-link"
-            href="${escapeHtml(exam.url)}"
-            target="_blank"
-            rel="noreferrer"
-            aria-label="Preuzmi ${escapeHtml(exam.subject)} ${escapeHtml(exam.year)}. ${escapeHtml(
-              formatTerm(exam.term),
-            )}"
-          >
-            ${downloadIcon()}
-          </a>
-        </div>
-        </div>
-      </td>
-    </tr>
-  `;
+      </details>
+    </li>`;
 }
 
 function renderExamPractice(exam, selectedPartId = "") {
-  cleanupYearNavigation();
   setExamSeo(exam);
 
   appRoot.innerHTML = `
@@ -3656,43 +3536,6 @@ function renderGradeDistribution(distribution) {
   `;
 }
 
-function renderGradeThresholds(exam) {
-  const note = gradeThresholdNote(exam);
-
-  return `
-    <aside class="grade-thresholds" aria-label="Pragovi ocjena">
-      <div class="grade-thresholds__heading">
-        <h3>Pragovi ocjena</h3>
-        <p>Postotci riješenosti ispita</p>
-      </div>
-      <table class="grade-thresholds__table">
-        <thead>
-          <tr>
-            <th>Ocjena</th>
-            <th>Postotak</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${gradeThresholds(exam)
-            .map(
-              (threshold) => `
-                <tr>
-                  <td>
-                    <strong>${escapeHtml(threshold.grade)}</strong>
-                    <span>${escapeHtml(threshold.label)}</span>
-                  </td>
-                  <td>${escapeHtml(threshold.range)}</td>
-                </tr>
-              `,
-            )
-            .join("")}
-        </tbody>
-      </table>
-      ${note ? `<p class="grade-thresholds__note">${escapeHtml(note)}</p>` : ""}
-    </aside>
-  `;
-}
-
 function renderInteractiveArea(exam, selectedPartId) {
   const parts = interactiveParts(exam);
 
@@ -3794,6 +3637,14 @@ function renderPracticeExamRow(part, selectedPartId) {
   `;
 }
 
+function closeExamMenus(target = null) {
+  for (const menu of document.querySelectorAll(".exam-menu[open]")) {
+    if (target && menu.contains(target) && !target.closest("a")) continue;
+    if (!target) menu.querySelector("summary").focus();
+    menu.open = false;
+  }
+}
+
 function browserShouldHandleNavigation(event, link) {
   return (
     event.defaultPrevented ||
@@ -3846,7 +3697,6 @@ function renderSimulationNote() {
 }
 
 function renderMissing(title, message) {
-  cleanupYearNavigation();
   setMissingSeo(title, message);
   appRoot.innerHTML = `
     <div class="empty-state">
@@ -3859,6 +3709,10 @@ function renderMissing(title, message) {
 
 appRoot.addEventListener("click", handleExamSelectionClick);
 appRoot.addEventListener("click", handleSimulationStartLinkClick);
+document.addEventListener("click", (event) => closeExamMenus(event.target));
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") closeExamMenus();
+});
 window.addEventListener("asistent:practice-progress-synced", renderApp);
 window.AsistentProfile?.ready?.then(renderApp).catch(() => {});
 loadServerSimulationAttempts();
