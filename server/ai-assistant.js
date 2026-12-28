@@ -385,19 +385,6 @@
     return out;
   }
 
-  function showRemaining(remaining, unlimited) {
-    const subtitle = drawer?.querySelector("[data-ai-subtitle]");
-    if (!subtitle || !currentContext) return;
-    const base = `${currentContext.subject} · zadatak ${currentContext.label || currentContext.question}`;
-    if (unlimited) {
-      subtitle.textContent = `${base} · neograničeno`;
-    } else if (Number.isFinite(remaining)) {
-      subtitle.textContent = `${base} · još ${remaining} besplatnih`;
-    } else {
-      subtitle.textContent = base;
-    }
-  }
-
   // Iz deskriptora izvora (url + crop) napravi data URL samo onoga dijela
   // knjižice koji prikazuje zadatak, da OpenAI dobije OCR baš tog zadatka.
   function cropToDataUrl(source) {
@@ -512,19 +499,6 @@
       if (response.status === 401) {
         closeDrawer();
         showLoginModal();
-      } else if (response.status === 403) {
-        setBodyMessage(
-          data.error || "Potrošio si sva besplatna objašnjenja.",
-          "error",
-        );
-        if (data.code === "quota_exceeded") {
-          const plusLink = document.createElement("a");
-          plusLink.className = "primary-button";
-          plusLink.href = "/plus";
-          plusLink.textContent = "Pogledaj Matura Plus";
-          drawer.querySelector("[data-ai-body]").append(plusLink);
-        }
-        drawer.querySelector("[data-ai-report]").disabled = true;
       } else {
         setBodyMessage(data.error || "Objašnjenje trenutačno nije dostupno.", "error");
         drawer.querySelector("[data-ai-report]").disabled = true;
@@ -567,19 +541,13 @@
     });
 
     const handleEvent = (event) => {
-      if (event.type === "meta") {
-        showRemaining(event.remaining, event.unlimited);
-      } else if (event.type === "delta") {
+      if (event.type === "delta") {
         text += event.text || "";
         renderIfReady();
       } else if (event.type === "replace") {
         // Druga prolaza (verifikacija) ispravila je nacrt: zamijeni prikazani tekst.
         text = event.text || text;
         renderIfReady();
-      } else if (event.type === "done") {
-        if (Object.prototype.hasOwnProperty.call(event, "remaining")) {
-          showRemaining(event.remaining, event.unlimited);
-        }
       } else if (event.type === "error") {
         errored = true;
         setBodyMessage(event.error || "Objašnjenje nije uspjelo.", "error");

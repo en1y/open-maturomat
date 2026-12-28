@@ -123,7 +123,7 @@
     }
   };
 
-  const activePage = location.pathname === "/plus" ? "plus" : siteHeaderRoot.dataset.activePage || "";
+  const activePage = siteHeaderRoot.dataset.activePage || "";
   const navItems = [
     {
       id: "home",
@@ -134,11 +134,6 @@
       id: "profile",
       href: "/profil",
       label: "profil",
-    },
-    {
-      id: "plus",
-      href: "/plus",
-      label: "MATURA+",
     },
   ];
 
@@ -196,7 +191,6 @@
                 const isActive = item.id === activePage;
                 const linkClass = [
                   "main-nav__link",
-                  item.id === "plus" ? "main-nav__link--plus" : "",
                   isActive ? "main-nav__link--active" : "",
                 ]
                   .filter(Boolean)

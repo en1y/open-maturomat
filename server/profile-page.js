@@ -304,16 +304,6 @@
           </dl>
         </section>
 
-        <section class="profile-panel profile-plus-panel" aria-labelledby="profile-plus-title">
-          <div class="profile-section-heading">
-            <div>
-              <h2 id="profile-plus-title"><img class="profile-plus-logo" src="/assets/matura+.webp" alt="Matura Plus" width="1536" height="330" /></h2>
-              <p class="profile-muted">Status pretplate</p>
-            </div>
-          </div>
-          <div data-billing>Provjera pretplate...</div>
-        </section>
-
         ${renderSettings()}
 
         <section class="profile-panel" aria-labelledby="profile-simulations-title">

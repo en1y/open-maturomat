@@ -28,13 +28,6 @@ const config = {
     process.env.OPENAI_AI_VERIFY_MODEL || process.env.OPENAI_AI_EXPLANATION_MODEL || "gpt-4.1",
   // Zalaganje (reasoning) verifikatora: "low" je brz fokusiran pregled gotova nacrta.
   aiExplanationVerifyEffort: process.env.OPENAI_AI_VERIFY_EFFORT || "low",
-  aiFreeExplanations: readPositiveNumber(process.env.AI_FREE_EXPLANATIONS, 3),
-  aiUnlimitedEmails: new Set(
-    String(process.env.AI_UNLIMITED_EMAILS || "jakov@jandric.com")
-      .split(",")
-      .map((email) => email.trim().toLowerCase())
-      .filter(Boolean),
-  ),
   // Administratorski računi (mogu regenerirati AI objašnjenja). Mailovi iz
   // ADMIN_EMAILS, odvojeni zarezom.
   adminEmails: new Set(
@@ -73,11 +66,6 @@ const config = {
     rootDir,
     process.env.PAGEVIEW_VISITORS_FILE || "var/pageviews-visitors.json",
   ),
-  previewCookieName: process.env.PUNI_PRISTUP_COOKIE_NAME || "azm_puni_pristup_preview",
-  previewPassword: process.env.PUNI_PRISTUP_PASSWORD || "",
-  previewTtlMs: readPositiveNumber(process.env.PUNI_PRISTUP_TTL_HOURS, 12) * 60 * 60 * 1000,
-  purchasesTextFile: path.resolve(rootDir, process.env.PURCHASES_TEXT_FILE || "var/users/purchases.txt"),
-  stripeWebhookSecret: process.env.STRIPE_WEBHOOK_SECRET || "",
   visitorCookieName: process.env.VISITOR_COOKIE_NAME || "azm_vid",
   visitorTtlMs: readPositiveNumber(process.env.VISITOR_TTL_DAYS, 365) * 24 * 60 * 60 * 1000,
 };
@@ -94,10 +82,6 @@ const rateLimit = {
   pageview: createRateLimiter({
     max: Number(process.env.PAGEVIEW_IP_LIMIT_PER_MINUTE || 60),
     windowMs: 60 * 1000,
-  }),
-  preview: createRateLimiter({
-    max: Number(process.env.PUNI_PRISTUP_IP_LIMIT_PER_HOUR || 20),
-    windowMs: 60 * 60 * 1000,
   }),
 };
 const englishEssayIndex = {
@@ -309,11 +293,9 @@ const historyEchoStopwords = new Set([
 
 let store = {
   sessions: {},
-  stripeEvents: {},
   users: {},
 };
 let database;
-let billing;
 // Brojači pregleda (svi pogledi, uključujući ponovljene) i skupovi jedinstvenih
 // posjetitelja (hash kolačića po predmetu/stranici) iz kojih izvodimo "users".
 let pageviewViews = { total: 0, subjects: {}, pages: {} };
@@ -329,11 +311,6 @@ main().catch((error) => {
 async function main() {
   await initializeDatabase();
   store = loadStore();
-  billing = require("./billing.js").createBilling({
-    database, secretKey: process.env.STRIPE_SECRET_KEY || "",
-    webhookSecret: config.stripeWebhookSecret, priceId: process.env.STRIPE_PRICE_ID || "",
-    baseUrl: config.publicBaseUrl, getUser: (id) => store.users[id],
-  });
   await migrateLegacyStore();
   pruneExpiredRecords();
   await persistStore();
@@ -373,15 +350,6 @@ async function main() {
 
 async function handleRequest(request, response) {
   const url = new URL(request.url, requestBaseUrl(request));
-
-  if (url.pathname === "/plus") {
-    if (!["GET", "HEAD"].includes(request.method)) {
-      sendJson(response, 405, { error: "Metoda nije dopuštena." });
-      return;
-    }
-    await sendProtectedHtml(response, path.join(rootDir, "private", "puni-pristup.html"), request.method === "HEAD");
-    return;
-  }
 
   if (url.pathname === "/api/admin/crop") {
     const session = currentSession(request);
@@ -479,240 +447,7 @@ async function handleRequest(request, response) {
     return;
   }
 
-  if (["/api/billing/status", "/api/billing/checkout", "/api/billing/portal"].includes(url.pathname)) {
-    await handleBilling(request, response, url);
-    return;
-  }
-
-  if (url.pathname === "/api/stripe/webhook") {
-    await handleStripeWebhook(request, response);
-    return;
-  }
-
   await serveStaticFile(request, response, url);
-}
-
-async function handlePuniPristupPreview(request, response) {
-  if (!config.previewPassword) {
-    response.writeHead(404, { "Cache-Control": "no-store" });
-    response.end("Stranica nije dostupna.");
-    return;
-  }
-
-  if (request.method === "POST") {
-    if (!rateLimit.preview.check(clientIp(request) || "unknown")) {
-      sendPuniPristupGate(response, true, 429);
-      return;
-    }
-
-    let submittedPassword = "";
-    try {
-      const body = await readRequestBody(request, 4 * 1024);
-      submittedPassword = new URLSearchParams(body).get("password") || "";
-    } catch {
-      sendPuniPristupGate(response, true, 400);
-      return;
-    }
-
-    if (!safeEqual(submittedPassword, config.previewPassword)) {
-      sendPuniPristupGate(response, true, 401);
-      return;
-    }
-
-    redirect(response, "/plus", {
-      "Set-Cookie": cookie(
-        config.previewCookieName,
-        createPuniPristupPreviewToken(),
-        Math.floor(config.previewTtlMs / 1000),
-        "/",
-      ),
-    });
-    return;
-  }
-
-  if (request.method !== "GET" && request.method !== "HEAD") {
-    response.writeHead(405, { Allow: "GET, HEAD, POST" });
-    response.end("Metoda nije dopuštena.");
-    return;
-  }
-
-  const suppliedToken = parseCookies(request.headers.cookie || "")[config.previewCookieName];
-  if (!validPuniPristupPreviewToken(suppliedToken)) {
-    sendPuniPristupGate(response, false, 200, request.method === "HEAD");
-    return;
-  }
-
-  await sendProtectedHtml(
-    response,
-    path.join(rootDir, "private", "puni-pristup.html"),
-    request.method === "HEAD",
-  );
-}
-
-function createPuniPristupPreviewToken() {
-  const issuedAt = Math.floor(Date.now() / 1000);
-  return `${issuedAt}.${puniPristupPreviewSignature(issuedAt)}`;
-}
-
-function validPuniPristupPreviewToken(token) {
-  if (typeof token !== "string") return false;
-  const [issuedAtRaw, suppliedSignature, extra] = token.split(".");
-  if (extra !== undefined || !/^\d{10}$/.test(issuedAtRaw || "")) return false;
-
-  const issuedAt = Number(issuedAtRaw);
-  const ageMs = Date.now() - issuedAt * 1000;
-  if (ageMs < -60 * 1000 || ageMs > config.previewTtlMs) return false;
-  return safeEqual(suppliedSignature, puniPristupPreviewSignature(issuedAt));
-}
-
-function puniPristupPreviewSignature(issuedAt) {
-  return crypto
-    .createHmac("sha256", config.authSecret || config.previewPassword)
-    .update(`puni-pristup-preview:${config.previewPassword}:${issuedAt}`)
-    .digest("base64url");
-}
-
-// Stripe billing is isolated in billing.js; legacy annual access remains on users.
-const billingRateLimit = createRateLimiter({ max: 60, windowMs: 60 * 1000 });
-async function handleBilling(request, response, url) {
-  const isStatus = url.pathname === "/api/billing/status";
-  if (request.method !== (isStatus ? "GET" : "POST")) {
-    sendJson(response, 405, { error: "Metoda nije dopuštena." }, { Allow: isStatus ? "GET" : "POST" });
-    return;
-  }
-  const session = currentSession(request);
-  const user = session && store.users[session.userId];
-  if (!user) return sendJson(response, 401, { error: "Prijava je potrebna." });
-  if (!isStatus && (request.headers.origin !== publicBaseUrlFor(request) || request.headers["sec-fetch-site"] === "cross-site")) {
-    return sendJson(response, 403, { error: "Pristup nije dopušten." });
-  }
-  if (!billingRateLimit.check(user.id)) return sendJson(response, 429, { error: "Previše zahtjeva. Pokušaj za minutu." });
-  if (!billing.configured) return sendJson(response, 503, { error: "Pretplate trenutačno nisu dostupne." });
-  try {
-    if (isStatus) return sendJson(response, 200, await billing.status(user));
-    const result = url.pathname.endsWith("/checkout") ? await billing.checkout(user, publicBaseUrlFor(request)) : await billing.portal(user, publicBaseUrlFor(request));
-    sendJson(response, 200, { url: result.url });
-  } catch (error) {
-    console.error("Billing request failed:", error.stripeCode || error.message);
-    sendJson(response, 503, { error: error.message });
-  }
-}
-
-async function handleStripeWebhook(request, response) {
-  if (!billing.configured) return sendJson(response, 503, { error: "Pretplate trenutačno nisu dostupne." });
-  if (request.method !== "POST") return sendJson(response, 405, { error: "Metoda nije dopuštena." }, { Allow: "POST" });
-  let body;
-  try { body = await readRequestBody(request, 256 * 1024); }
-  catch { return sendJson(response, 400, { error: "Neispravan zahtjev." }); }
-  try {
-    await billing.webhook(body, request.headers["stripe-signature"]);
-    sendJson(response, 200, { received: true });
-  } catch (error) {
-    console.error("Billing webhook failed:", error.stripeCode || error.message);
-    sendJson(response, error.status || 500, { error: "Obrada potvrde nije uspjela." });
-  }
-}
-
-async function appendPurchaseLogLine(line) {
-  try {
-    await fsp.mkdir(path.dirname(config.purchasesTextFile), { recursive: true });
-    await fsp.appendFile(config.purchasesTextFile, `${new Date().toISOString()} ${line}\n`, {
-      encoding: "utf8",
-      mode: 0o600,
-    });
-  } catch (error) {
-    console.error("Zapis u purchases.txt nije uspio:", error.message);
-  }
-}
-
-async function sendProtectedHtml(response, filePath, headOnly = false) {
-  let body;
-  try {
-    body = await versionHtmlAssets(await fsp.readFile(filePath, "utf8"), "/plus");
-  } catch {
-    response.writeHead(404, { "Cache-Control": "no-store" });
-    response.end("Stranica nije dostupna.");
-    return;
-  }
-
-  response.writeHead(200, {
-    "Cache-Control": "no-store, private",
-    "Content-Length": Buffer.byteLength(body),
-    "Content-Type": "text/html; charset=UTF-8",
-    "Referrer-Policy": "no-referrer",
-    "X-Content-Type-Options": "nosniff",
-    "X-Robots-Tag": "noindex, nofollow, noarchive",
-  });
-  response.end(headOnly ? undefined : body);
-}
-
-function sendPuniPristupGate(response, hasError, statusCode = 200, headOnly = false) {
-  const message =
-    statusCode === 429
-      ? "Previše pokušaja. Pričekaj i pokušaj ponovno."
-      : "Lozinka nije ispravna.";
-  const errorMarkup = hasError
-    ? `<p class="preview-gate__error" role="alert">${message}</p>`
-    : "";
-  const body = Buffer.from(`<!doctype html>
-<html lang="hr">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="robots" content="noindex, nofollow, noarchive" />
-    <meta name="theme-color" content="#001d4d" />
-    <title>Zaštićeni pregled | Asistent za Mature</title>
-    <link rel="icon" type="image/webp" href="./assets/asistent_za_maturu.webp" />
-    <link rel="stylesheet" href="./styles.css?v=20260609-skeletons" />
-    <style>
-      .preview-gate { padding: 58px 0 72px; }
-      .preview-gate__panel { max-width: 520px; padding: 28px; background: var(--surface); border: 1px solid var(--line-dark); border-top: 3px solid var(--blue); }
-      .preview-gate__panel h1 { margin: 7px 0 10px; font-size: 30px; line-height: 1.12; }
-      .preview-gate__panel > p:not(.eyebrow, .preview-gate__error) { margin-bottom: 22px; color: var(--muted); }
-      .preview-gate__form { display: grid; gap: 8px; }
-      .preview-gate__form label { color: var(--heading); font-size: 13px; font-weight: 700; }
-      .preview-gate__form input { width: 100%; min-height: 42px; padding: 8px 10px; color: var(--ink); background: var(--surface); border: 1px solid var(--line-dark); }
-      .preview-gate__form input:focus { outline: 2px solid var(--blue); outline-offset: 1px; }
-      .preview-gate__form .primary-button { width: max-content; margin-top: 6px; padding: 10px 15px; }
-      .preview-gate__error { margin: 0 0 14px; color: #8f1d1d; font-size: 13px; font-weight: 700; }
-      @media (max-width: 600px) { .preview-gate { padding: 32px 0 48px; } .preview-gate__panel { padding: 22px 18px; } }
-    </style>
-  </head>
-  <body>
-    <script src="./lucide-icons.js?v=20260604-inline-paths"></script>
-    <a class="skip-link" href="#main">Preskoči na sadržaj</a>
-    <div data-site-header></div>
-    <script src="./site-header.js?v=20261025-1"></script>
-    <main id="main" class="preview-gate">
-      <div class="container">
-        <section class="preview-gate__panel" aria-labelledby="preview-title">
-          <p class="eyebrow">Interni pregled</p>
-          <h1 id="preview-title">Ova stranica još nije javna</h1>
-          <p>Unesi lozinku za pregled radne verzije ponude Matura+.</p>
-          ${errorMarkup}
-          <form class="preview-gate__form" method="post" action="/plus">
-            <label for="preview-password">Lozinka</label>
-            <input id="preview-password" name="password" type="password" autocomplete="current-password" required autofocus />
-            <button class="primary-button" type="submit">Otvori pregled</button>
-          </form>
-        </section>
-      </div>
-    </main>
-    <div data-site-footer></div>
-    <script src="./site-footer.js?v=20260608-footer-coffee"></script>
-    <script src="./auth-client.js?v=20260605-auth-ui"></script>
-  </body>
-</html>`);
-
-  response.writeHead(statusCode, {
-    "Cache-Control": "no-store, private",
-    "Content-Length": body.length,
-    "Content-Type": "text/html; charset=UTF-8",
-    "Referrer-Policy": "no-referrer",
-    "X-Content-Type-Options": "nosniff",
-    "X-Robots-Tag": "noindex, nofollow, noarchive",
-  });
-  response.end(headOnly ? undefined : body);
 }
 
 function handleAuthConfig(request, response) {
@@ -1602,20 +1337,10 @@ async function handleAiExplanation(request, response) {
   const regenerate = body?.regenerate === true && admin;
 
   const key = `${solver}|${examId}|${question}`;
-  const unlimited = userAiUnlimited(user) || admin;
   if (!user.aiUnlocked || typeof user.aiUnlocked !== "object" || Array.isArray(user.aiUnlocked)) {
     user.aiUnlocked = {};
   }
   const alreadyUnlocked = Boolean(user.aiUnlocked[key]);
-  const usedCount = Object.keys(user.aiUnlocked).length;
-  if (!alreadyUnlocked && !unlimited && usedCount >= config.aiFreeExplanations) {
-    sendJson(response, 403, {
-      code: "quota_exceeded",
-      remaining: 0,
-      error: "Potrošio si sva besplatna objašnjenja.",
-    });
-    return;
-  }
 
   // Objašnjenje spremljeno drugim modelom generira se nanovo trenutnim modelom
   // (pa prepiše spremište). Ručno potvrđena ("verified") ostaju, a ako klijent
@@ -1634,10 +1359,6 @@ async function handleAiExplanation(request, response) {
     return;
   }
 
-  const remaining = unlimited
-    ? null
-    : Math.max(0, config.aiFreeExplanations - usedCount - (alreadyUnlocked ? 0 : 1));
-
   const clientSignal = responseAbortSignal(response);
   response.writeHead(200, {
     "Cache-Control": "no-store",
@@ -1648,8 +1369,6 @@ async function handleAiExplanation(request, response) {
     type: "meta",
     cached: Boolean(cached),
     verified: Boolean(cached?.verified),
-    unlimited,
-    remaining,
   });
 
   try {
@@ -1776,7 +1495,6 @@ async function handleAiExplanation(request, response) {
     writeNdjson(response, {
       type: "done",
       verified: Boolean(cached?.verified),
-      remaining,
     });
     response.end();
   } catch (error) {
@@ -1920,13 +1638,7 @@ function normalizeCorrectAnswer(value) {
   return [...new Set(letters)].slice(0, 6).join(" i ");
 }
 
-function userAiUnlimited(user) {
-  if (config.aiUnlimitedEmails.has(String(user?.email || "").trim().toLowerCase())) return true;
-  return Boolean(user && billing.summary(user).active);
-}
-
-// Administrator (mail iz ADMIN_EMAILS): smije regenerirati objašnjenja i ima
-// neograničen broj generiranja.
+// Administrator (mail iz ADMIN_EMAILS): smije regenerirati objašnjenja.
 function userIsAdmin(user) {
   return config.adminEmails.has(String(user?.email || "").trim().toLowerCase());
 }
@@ -2426,7 +2138,6 @@ function publicUser(user) {
     displayName: user.displayName,
     email: user.email,
     id: user.id,
-    premiumUntil: billing.summary(user).premiumUntil,
   };
 }
 
@@ -2493,16 +2204,6 @@ async function serveStaticFile(request, response, url) {
     return;
   }
 
-  const plusProtected = requiresMaturaPlus(pathname, url);
-  if (plusProtected && !hasMaturaPlus(request)) {
-    response.writeHead(302, {
-      "Cache-Control": "private, no-store",
-      Location: `/plus?next=${encodeURIComponent(url.pathname + url.search)}`,
-    });
-    response.end();
-    return;
-  }
-
   let filePath = path.resolve(rootDir, `.${pathname}`);
   if (!filePath.startsWith(rootDir + path.sep)) {
     response.writeHead(403);
@@ -2544,12 +2245,9 @@ async function serveStaticFile(request, response, url) {
   if (/^\/data\/[a-z-]+\.js$/.test(pathname) && pathname !== "/data/exam-statistics.js") {
     const original = await fsp.readFile(filePath, "utf8");
     const transformed = cropStore.parse(original, path.basename(filePath));
-    if (transformed || pathname !== "/data/exams.js") {
-      let source = transformed?.text || original;
-      if (pathname !== "/data/exams.js" && !hasMaturaPlus(request)) {
-        source = redactLegacyExamData(source);
-      }
-      response.writeHead(200, { "Content-Type": "text/javascript; charset=UTF-8", "Cache-Control": pathname === "/data/exams.js" ? "private, max-age=300" : "private, no-store", "Content-Length": Buffer.byteLength(source), "X-Content-Type-Options": "nosniff" });
+    if (transformed) {
+      const source = transformed.text;
+      response.writeHead(200, { "Content-Type": "text/javascript; charset=UTF-8", "Cache-Control": pathname === "/data/exams.js" ? "private, max-age=300" : cacheHeaderFor(filePath), "Content-Length": Buffer.byteLength(source), "X-Content-Type-Options": "nosniff" });
       response.end(request.method === "HEAD" ? undefined : source);
       return;
     }
@@ -2575,11 +2273,8 @@ async function serveStaticFile(request, response, url) {
   }
 
   const headers = {
-    "Cache-Control": plusProtected
-      ? "private, no-store"
-      : pathname === "/data/exams.js"
-        ? "private, max-age=300"
-        : cacheHeaderFor(filePath),
+    "Cache-Control":
+      pathname === "/data/exams.js" ? "private, max-age=300" : cacheHeaderFor(filePath),
     "Content-Length": stat.size,
     "Content-Type": contentType(filePath),
     "X-Content-Type-Options": "nosniff",
@@ -2595,66 +2290,6 @@ async function serveStaticFile(request, response, url) {
   }
 
   fs.createReadStream(filePath).pipe(response);
-}
-
-function hasMaturaPlus(request) {
-  const session = currentSession(request);
-  const user = session ? store.users[session.userId] : null;
-  return Boolean(user && billing.summary(user).active);
-}
-
-function redactLegacyExamData(source) {
-  const assignment = source.match(/^(window\.[A-Z0-9_]+\s*=\s*)([\s\S]*?);?\s*$/);
-  if (!assignment) return source;
-  const data = JSON.parse(assignment[2]);
-  if (!Array.isArray(data.exams)) return source;
-  data.exams = data.exams.map((exam) => {
-    const year = Number(exam.year);
-    if (year < 2015 || year > 2022) return exam;
-    // Keep only the fields used to list and link an exam. The solver content,
-    // answer keys and image metadata are sent only with an active Plus session.
-    const fields = ["id", "subject", "year", "schoolYear", "term", "level", "kind", "partLabel", "archiveUrl", "durationMinutes", "checkingSupported"];
-    const preview = Object.fromEntries(fields.filter((field) => Object.hasOwn(exam, field)).map((field) => [field, exam[field]]));
-    return { ...preview, tasks: [], openTasks: [], questions: [], openQuestions: [] };
-  });
-  return `${assignment[1]}${JSON.stringify(data)};`;
-}
-
-let archiveAccessIndex;
-let archiveAccessMtime;
-
-function archiveYearForPath(pathname) {
-  const indexPath = path.join(rootDir, "data", "exams.js");
-  const mtime = fs.statSync(indexPath).mtimeMs;
-  if (mtime !== archiveAccessMtime) {
-    const source = fs.readFileSync(indexPath, "utf8");
-    const archive = JSON.parse(source.replace(/^window\.ASISTENT_ZA_MATURE_DATA\s*=\s*/, "").replace(/;\s*$/, ""));
-    archiveAccessIndex = new Map(archive.exams.map((exam) => [new URL(exam.url, "https://maturomat.com/").pathname, Number(exam.year)]));
-    archiveAccessMtime = mtime;
-  }
-  return archiveAccessIndex.get(pathname);
-}
-
-function requiresMaturaPlus(pathname, url) {
-  const examPage = pathname.match(/^\/ispiti\/[^/]+\/(20\d{2})-[^/]+\/index\.html$/);
-  if (examPage) return Number(examPage[1]) >= 2015 && Number(examPage[1]) <= 2022;
-
-  const interactiveFile = pathname.match(/^\/files\/interactive\/[^/]+\/[^/]*-(20\d{2})-[^/]+\//);
-  if (interactiveFile) return Number(interactiveFile[1]) >= 2015 && Number(interactiveFile[1]) <= 2022;
-
-  if (pathname.startsWith("/files/ncvvo/")) {
-    const year = archiveYearForPath(pathname);
-    // Only indexed NCVVO packages are public; older unindexed mirrors must
-    // not provide an alternative route around the subscription check.
-    return year === undefined || (year >= 2015 && year <= 2022);
-  }
-
-  if (pathname !== "/medicina.html" && /^\/[a-z-]+\.html$/.test(pathname)) {
-    const examId = url.searchParams.get("exam") || "";
-    const year = examId.match(/(?:^|-)(20\d{2})(?:-|$)/);
-    return Boolean(year && Number(year[1]) >= 2015 && Number(year[1]) <= 2022);
-  }
-  return false;
 }
 
 // ---- Vijesti o maturi sa srednja.hr (homepage scroller) ----
@@ -2988,7 +2623,7 @@ function writeUserLoginReport() {
   });
 }
 
-// Broj otključanih (= korištenih) zadataka po korisniku iz njegove aiUnlocked mape.
+// Broj zadataka s korištenim objašnjenjem po korisniku iz njegove aiUnlocked mape.
 function aiUnlockCount(user) {
   const unlocked = user && user.aiUnlocked;
   if (!unlocked || typeof unlocked !== "object" || Array.isArray(unlocked)) return 0;
@@ -4563,19 +4198,7 @@ async function initializeDatabase() {
       created_at TEXT NOT NULL,
       PRIMARY KEY (user_id, unlock_key)
     );
-
-    CREATE TABLE IF NOT EXISTS stripe_events (
-      id TEXT PRIMARY KEY,
-      type TEXT NOT NULL,
-      created_at TEXT NOT NULL
-    );
   `);
-
-  try {
-    database.exec("ALTER TABLE users ADD COLUMN premium_until TEXT");
-  } catch (error) {
-    if (!/duplicate column/i.test(error.message)) throw error;
-  }
 }
 
 function loadStore() {
@@ -4593,7 +4216,6 @@ function loadStore() {
       practiceProgress: [],
       simulationAttempts: [],
       aiUnlocked: {},
-      premiumUntil: row.premium_until || null,
       updatedAt: row.updated_at,
     };
   }
@@ -4676,14 +4298,7 @@ function loadStore() {
     };
   }
 
-  const stripeEvents = {};
-  const stripeEventCutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
-  for (const row of database.prepare("SELECT * FROM stripe_events").all()) {
-    if (row.created_at < stripeEventCutoff) continue;
-    stripeEvents[row.id] = { type: row.type, createdAt: row.created_at };
-  }
-
-  return { sessions, stripeEvents, users };
+  return { sessions, users };
 }
 
 async function migrateLegacyStore() {
@@ -4749,15 +4364,15 @@ function normalizeStore(parsed) {
     sessions[id] = session;
   }
 
-  return { sessions, stripeEvents: {}, users };
+  return { sessions, users };
 }
 
 function persistStore() {
   const insertUser = database.prepare(`
     INSERT INTO users (
       id, auth_provider, created_at, display_name, email, email_verified,
-      google_subject, last_login_at, updated_at, premium_until
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      google_subject, last_login_at, updated_at
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const insertSession = database.prepare(`
     INSERT INTO sessions (
@@ -4784,10 +4399,6 @@ function persistStore() {
   const insertAiUnlock = database.prepare(`
     INSERT INTO ai_unlocks (user_id, unlock_key, created_at) VALUES (?, ?, ?)
   `);
-  const insertStripeEvent = database.prepare(`
-    INSERT INTO stripe_events (id, type, created_at) VALUES (?, ?, ?)
-  `);
-
   database.exec("BEGIN IMMEDIATE");
   try {
     database.exec(`
@@ -4795,14 +4406,9 @@ function persistStore() {
       DELETE FROM practice_progress;
       DELETE FROM agent_keys;
       DELETE FROM ai_unlocks;
-      DELETE FROM stripe_events;
       DELETE FROM sessions;
       DELETE FROM users;
     `);
-
-    for (const [id, stripeEvent] of Object.entries(store.stripeEvents || {})) {
-      insertStripeEvent.run(id, stripeEvent.type, stripeEvent.createdAt);
-    }
 
     for (const user of Object.values(store.users)) {
       insertUser.run(
@@ -4815,7 +4421,6 @@ function persistStore() {
         user.googleSubject,
         sqlValue(user.lastLoginAt),
         user.updatedAt,
-        sqlValue(user.premiumUntil),
       );
 
       const agentKey = normalizeEncryptedAgentKey(user.agentKey);
@@ -4986,7 +4591,6 @@ function isPublicPath(pathname) {
     "/medicine-core.js",
     "/medicine.css",
     "/biology-choice.js",
-    "/billing-client.js",
     "/chemistry-choice.js",
     "/croatian-choice.js",
     "/croatian-writing.js",

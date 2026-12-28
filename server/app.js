@@ -3479,7 +3479,6 @@ function renderSubjectExamRow(exam, hasLevels, simulationAttempts, yearAnchor = 
         <div class="subject-exam-table__exam-label">
           <strong>${exam.year}. ${escapeHtml(formatTerm(exam.term))}</strong>
           ${hasLevels ? levelBadge(exam.level) : ""}
-          ${exam.year <= 2022 ? '<span class="subject-exam-table__plus-label" role="img" aria-label="Matura Plus" title="Matura Plus"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M10 4v12M4 10h12" fill="none" /></svg></span>' : ""}
         </div>
       </td>
       <td class="subject-exam-table__progress-cell" data-label="Napredak">
