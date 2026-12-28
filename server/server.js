@@ -3786,6 +3786,7 @@ function isPublicPath(pathname) {
 
   return (
     publicFiles.has(pathname) ||
+    /^\/google[0-9a-z]+\.html$/.test(pathname) ||
     pathname.startsWith("/assets/") ||
     pathname.startsWith("/data/") ||
     pathname.startsWith("/files/") ||
